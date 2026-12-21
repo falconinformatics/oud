@@ -1,0 +1,2 @@
+entity,target_field,source_value,target_value
+customer,CUSTOMERGROUPID,KEY ACCOUNT,KEYACCT

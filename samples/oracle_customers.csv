@@ -1,0 +1,13 @@
+CUSTOMER_NUMBER,PARTY_NAME,TAX_REFERENCE,ADDRESS1,CITY,POSTAL_CODE,COUNTRY,PHONE_NUMBER,EMAIL_ADDRESS,CURRENCY_CODE,PAYMENT_TERMS,CREDIT_LIMIT,CUSTOMER_CLASS
+C001,ACME TRADING LIMITED,PK-1234567,12 Mall Road,Lahore,54000,Pakistan,042-111-222-333,sales@acme.pk,pkr,NET30,"500,000",Retail
+C002,globex corporation,US-998877,1 Globex Way,Springfield,62701,USA,+1 (217) 555-0100,AP@Globex.com,US$,NET45,"1,250,000.00",Wholesale
+C003,Initech  Pvt. Ltd.,,"Plot 4, I-9",Islamabad,44000,PK,051 2345678,accounts@initech,PKR,NET30,250000,
+c001 ,Acme Trading Ltd,PK-1234567,,Lahore,,pakistan,,sales@acme.pk,PKR,,,Retail
+C004,Umbrella Holdings LLC,AE-55511,Sheikh Zayed Rd,Dubai,,United Arab Emirates,+971 4 555 1234,finance@umbrella.ae,AED,NET60,"(5,000)",Wholesale
+C005,,,Unknown,Karachi,,PK,,,PKR,,,
+C006,Stark Industries Inc.,US-1112223,10880 Malibu Point,Malibu,90265,U.S.A.,310-555-0199,tony@stark.com,USD,NET30,"9,000,000",Key account
+C007,Wayne Enterprises,US-4445556,1007 Mountain Dr,Gotham,10001,United States,,bruce@wayne.com,Rs,NET30,750000,
+C008,Glob ex Corporation,US-998877,1 Globex Way,Springfield,62701,US,,ap@globex.com,USD,NET45,,Wholesale
+C009,Hooli GmbH,DE-123456789,Unter den Linden 5,Berlin,10117,Germany,+49 30 1234567,buchhaltung@hooli.de,EUR,NET30,"1.500.000,00",
+C010,Pied Piper,,5230 Newell Rd,Palo Alto,94303,Narnia,650-555-0123,richard@piedpiper.com,USD,,,
+C006,Stark Industries Inc.,US-1112223,10880 Malibu Point,Malibu,90265,U.S.A.,310-555-0199,tony@stark.com,USD,NET30,"9,000,000",Key account

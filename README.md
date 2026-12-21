@@ -1,0 +1,90 @@
+# SQUID — Standard Quality & Unified Information Data
+
+Pre-ERP master data cleansing and migration. Squid takes messy legacy master data (Excel, CSV or SQLite),
+cleans it into a finite, validated dataset, converts it to the target ERP's import format, and hands back
+files that are ready to load. Everything runs on your own machine, and no data leaves it.
+
+## Install
+
+```powershell
+pip install -e .[dev]
+```
+
+## Two stages, three checkpoints
+
+| Stage | Step | Checkpoint |
+|---|---|---|
+| 1 Clean | upload → standardise → dedupe → classify → validate → clean + held-back rows | **1 Source check**: columns present, rows counted, duplicates and blanks flagged, rows reconcile |
+| 2 Convert | load clean data → pick ERP → map | **2 Conversion check**: every record mapped, codes/units/lengths valid for the ERP, nothing dropped or invented |
+| | finish → download | **3 Final check**: row counts reconcile back to the source, totals match, dataset marked MIGRATED with a SHA-256 fingerprint |
+
+Nothing moves to the next stage until the current checkpoint passes.
+
+## Library
+
+```python
+import squid
+
+cleaned = squid.clean("legacy.xlsx", home_country="PK")   # Stage 1
+print(cleaned.summary())
+cleaned.save("out/clean.xlsx")                            # or .db, or format="csv"
+
+conv = squid.convert(cleaned, "d365fo")                   # Stage 2 (or convert("out/clean.xlsx", ...))
+conv = squid.finalize(conv)                               # Checkpoint 3
+conv.export("out/")                                       # ERP Excel, CSVs, PDF + Excel report, RAR/ZIP
+```
+
+## Command line
+
+```powershell
+squid assess samples/legacy_master_data.xlsx
+squid clean  samples/legacy_master_data.xlsx -o out/clean.xlsx --home-country PK
+squid convert out/clean.xlsx -t infor -o out/infor --value-map samples/infor_value_map.csv
+squid run    samples/legacy_master_data.xlsx -t odoo -o out/odoo
+squid app    # desktop app
+```
+
+## Desktop app
+
+Run `squid-app` (or `python -m squid app`).
+- **Stage 1** lets you upload a file and clean it. You see Checkpoint 1, the scores and a preview, then save the clean dataset as Excel, CSV or a database.
+- **Stage 2** asks you to load the clean dataset and answer *"Your master data into which ERP system?"*. It then shows two windows side by side: your clean data on the left and the same records in ERP format on the right. Selecting a row on one side selects the matching record on the other. Next you click Finish, which runs Checkpoint 3, and download everything at once or each file separately.
+
+## What is covered
+
+- **Entities:** product master, item, chart of accounts, customer and vendor.
+- **Source systems:** Squid maps column names from SAP, Oracle, Odoo, Infor M3, Dynamics and common legacy/POS headers. The aliases live in `src/squid/schemas.py`.
+- **Targets:**
+  - Dynamics 365 F&O (data entities)
+  - Business Central (configuration packages)
+  - Infor M3 (MI programs)
+  - Odoo (CSV import)
+
+  To add an ERP, describe its entities with `TargetEntity`/`TargetField` and call `register_target()`. See `src/squid/erp/targets.py`.
+
+Cleaning rules:
+
+- Ambiguous values (for example the currency "Rs") are never guessed. They are flagged.
+- Records with a blank or invalid mandatory field are held back in a *Rejected* sheet with the reason, so they are not silently dropped.
+- Records with the same key are merged into the most complete one. Conflicts go to the change log.
+- Similar names, or a shared tax ID, e-mail or barcode, are flagged for review and never merged automatically.
+- Every changed cell is recorded in the *Change log* for audit.
+
+**Value maps.** Use these when legacy codes do not fit the target, such as Infor's 3-character payment terms. Supply a cross-reference file with the columns `entity,target_field,source_value,target_value`. Examples are in `samples/`.
+
+## Known limits (v0.1)
+
+- Target field names and lengths follow each ERP's standard import route. Check them against your ERP version and company setup. The constants are configuration defaults: posting groups, item model group, `SiteWH`.
+- D365 F&O needs ISO-3 country codes. Squid maps about 100 countries, and an unmapped country fails Checkpoint 2.
+- RAR archives need WinRAR's `rar.exe`. Without it, Squid writes ZIP.
+- The rule set does not yet follow the migration article. Once it is available, the cleaning and mapping rules should be aligned with it.
+
+## License
+
+GPL-3.0. See `LICENSE`.
+
+## Tests
+
+```powershell
+python -m pytest
+```

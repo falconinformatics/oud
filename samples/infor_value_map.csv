@@ -1,0 +1,7 @@
+entity,target_field,source_value,target_value
+customer,TEPY,NET30,030
+customer,TEPY,NET45,045
+customer,TEPY,NET60,060
+customer,CUCL,KEY ACCOUNT,KEY
+vendor,TEPY,Z030,030
+vendor,TEPY,Z060,060

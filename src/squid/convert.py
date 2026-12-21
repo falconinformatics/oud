@@ -1,0 +1,346 @@
+"""Stage 2 - Convert: load clean data -> choose ERP -> map (Checkpoint 2) -> finish (Checkpoint 3)."""
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Dict, List, Optional, Union
+
+import pandas as pd
+
+from .checkpoints import CheckpointError, CheckpointResult
+from .clean import CleanResult, _numeric_totals
+from .erp import ERPTarget, TargetEntity, get_target
+from .io import PathLike, SourceData, load
+from .schemas import EntitySchema, detect_entity, get_schema
+from .standardize import STANDARDIZERS, is_blank
+
+TOLERANCE = 0.005
+
+
+def _empty(v) -> bool:
+    if v is None or (isinstance(v, float) and pd.isna(v)):
+        return True
+    return isinstance(v, str) and v.strip() == ""
+
+
+@dataclass
+class ConvertedTable:
+    entity: str
+    schema: EntitySchema
+    target_entity: TargetEntity
+    source: pd.DataFrame      # left window: the user's clean data
+    output: pd.DataFrame      # right window: same data in the ERP's format
+    checkpoint2: CheckpointResult
+    manifest: Dict[str, object]
+    notes: List[str] = field(default_factory=list)
+    checkpoint3: Optional[CheckpointResult] = None
+
+
+@dataclass
+class ConversionResult:
+    target: ERPTarget
+    tables: Dict[str, ConvertedTable]
+    migrated: bool = False
+    migrated_at: Optional[str] = None
+    fingerprint: Optional[str] = None
+    clean_result: Optional[CleanResult] = None
+
+    @property
+    def passed(self) -> bool:
+        return bool(self.tables) and all(t.checkpoint2.passed for t in self.tables.values())
+
+    @property
+    def final_passed(self) -> bool:
+        return self.migrated and all(t.checkpoint3 and t.checkpoint3.passed for t in self.tables.values())
+
+    @property
+    def checkpoints(self) -> List[CheckpointResult]:
+        out = []
+        for t in self.tables.values():
+            out.append(t.checkpoint2)
+            if t.checkpoint3:
+                out.append(t.checkpoint3)
+        return out
+
+    def __getitem__(self, entity: str) -> ConvertedTable:
+        return self.tables[entity]
+
+    def summary(self) -> str:
+        lines = [f"Target: {self.target.label}"]
+        for t in self.tables.values():
+            lines.append(f"{t.schema.label} -> {t.target_entity.target_name}: {len(t.output)} records")
+            lines.append(t.checkpoint2.summary())
+            if t.checkpoint3:
+                lines.append(t.checkpoint3.summary())
+        if self.migrated:
+            lines.append(f"MIGRATED at {self.migrated_at} (fingerprint {self.fingerprint[:16]})")
+        return "\n".join(lines)
+
+    def finish(self) -> "ConversionResult":
+        return finalize(self)
+
+    def export(self, folder: PathLike, **kwargs):
+        from .export import export_all
+        return export_all(self, folder, **kwargs)
+
+
+# --------------------------------------------------------------------------
+# Loading clean data back (Stage 2, step 1)
+# --------------------------------------------------------------------------
+
+def _clean_tables(source) -> Dict[str, tuple]:
+    """Return {name: (entity, frame, manifest)} from a CleanResult, a clean file, or SourceData."""
+    if isinstance(source, CleanResult):
+        failed = [t.checkpoint1 for t in source.tables.values() if not t.passed]
+        if failed:
+            raise CheckpointError(failed[0])
+        return {e: (t.entity, t.clean.copy(), t.manifest) for e, t in source.tables.items()}
+    if not isinstance(source, SourceData):
+        source = load(source)
+    out = {}
+    for name, df in source.tables.items():
+        entity = name if name in ("customer", "vendor", "item", "product", "coa") else detect_entity(df.columns, name)[0]
+        if entity is None:
+            continue
+        schema = get_schema(entity)
+        df = df.copy()
+        # values come back from files as text: re-apply typing (numbers, flags) without changing content
+        for f in schema.fields:
+            if f.name in df.columns and f.kind in ("number", "bool"):
+                df[f.name] = df[f.name].map(STANDARDIZERS[f.kind]).astype(object)
+            elif f.name in df.columns:
+                df[f.name] = df[f.name].map(lambda v: None if is_blank(v) else v).astype(object)
+        if "_squid_row" not in df.columns:
+            df["_squid_row"] = range(2, len(df) + 2)
+        manifest = source.manifest.get(name) or source.manifest.get(entity) or {}
+        out[entity if entity not in out else f"{entity}_{name}"] = (entity, df, manifest)
+    if not out:
+        raise ValueError("No clean master data tables found in the file")
+    return out
+
+
+# --------------------------------------------------------------------------
+# Mapping (Stage 2, step 3) + Checkpoint 2
+# --------------------------------------------------------------------------
+
+def map_table(df: pd.DataFrame, schema: EntitySchema, target: ERPTarget, tentity: TargetEntity,
+              value_maps: Optional[Dict[str, Dict]] = None, truncate: bool = True):
+    """Build the ERP-format frame and Checkpoint 2 for one entity."""
+    value_maps = value_maps or {}
+    cp = CheckpointResult(2, "Conversion check", f"{schema.label} -> {target.label} {tentity.target_name}")
+    out = pd.DataFrame(index=df.index)
+    n = len(df)
+    notes: List[str] = []
+
+    # input is clean (guards against hand-edited files loaded in Stage 2)
+    blanks = {f: int(df[f].map(is_blank).sum()) for f in schema.mandatory if f in df.columns}
+    missing_cols = [f for f in schema.mandatory if f not in df.columns]
+    dup_keys = int(df[schema.key].duplicated().sum()) if schema.key in df.columns else n
+    ok = not missing_cols and not any(blanks.values()) and dup_keys == 0
+    cp.add("Input is a clean dataset", ok,
+           "mandatory fields complete and keys unique" if ok else
+           f"missing columns {missing_cols}, blank mandatory {dict((k, v) for k, v in blanks.items() if v)}, "
+           f"{dup_keys} duplicate keys")
+
+    problems = {"length": [], "truncated": [], "code": [], "required": [], "lost": [], "invented": []}
+    used_units = set()
+    for tf in tentity.fields:
+        if tf.kind == "const":
+            col = pd.Series([tf.default] * n, index=df.index, dtype=object)
+        elif tf.kind == "computed":
+            col = tf.fn(df).reindex(df.index) if all(c in df.columns for c in tf.consumes) else pd.Series([None] * n, index=df.index)
+        else:
+            src = df[tf.source] if tf.source in df.columns else pd.Series([None] * n, index=df.index, dtype=object)
+            col = src.copy().astype(object)
+            mask = ~src.map(is_blank)
+            if tf.name in value_maps:   # user cross-reference table, e.g. {"ITCL": {"ELECTRONICS": "ELEC"}}
+                col[mask] = col[mask].map(lambda v: value_maps[tf.name].get(v, v))
+            if tf.transform is not None:
+                col[mask] = col[mask].map(tf.transform)
+            if tf.kind == "enum":
+                bad = sorted({str(v) for v in col[mask] if v not in tf.values})
+                if bad:
+                    problems["code"].append(f"{tf.name}: no {target.label} value for {', '.join(bad[:5])}")
+                col[mask] = col[mask].map(lambda v: tf.values.get(v, v))
+            elif tf.kind == "uom":
+                used_units |= set(col[mask])
+                bad = sorted({str(v) for v in col[mask] if v not in target.uom_map})
+                if bad:
+                    problems["code"].append(f"{tf.name}: unit(s) {', '.join(bad)} have no {target.label} unit")
+                col[mask] = col[mask].map(lambda v: target.uom_map.get(v, v))
+            # nothing dropped: every source value must survive the transform
+            lost = int((mask & col.map(is_blank)).sum())
+            if lost:
+                problems["lost"].append(f"{tf.name}: {lost} value(s) of {tf.source} could not be converted")
+        # lengths
+        if tf.max_length:
+            too_long = col.map(lambda v: not is_blank(v) and len(str(v)) > tf.max_length)
+            k = int(too_long.sum())
+            if k:
+                if tf.kind == "text" and truncate:
+                    col[too_long] = col[too_long].map(lambda v: str(v)[: tf.max_length])
+                    problems["truncated"].append(f"{tf.name}: {k} value(s) cut to {tf.max_length} characters")
+                else:
+                    sample = ", ".join(str(v) for v in col[too_long].head(3))
+                    problems["length"].append(f"{tf.name}: {k} value(s) longer than {tf.max_length} ({sample})")
+        if tf.required:
+            nulls = int(col.map(_empty).sum())
+            if nulls:
+                problems["required"].append(f"{tf.name}: {nulls} blank")
+        if tf.source and tf.kind not in ("const", "computed") and tf.source in df.columns:
+            if int((~col.map(is_blank)).sum()) > int((~df[tf.source].map(is_blank)).sum()):
+                problems["invented"].append(tf.name)
+        out[tf.name] = col
+
+    out = out.reset_index(drop=True)
+    key_src = tentity.field(tentity.key).source
+    in_keys = set(df[key_src]) if key_src in df.columns else set()
+    out_keys = set(out[tentity.key])
+    mapped_all = len(out) == n and in_keys == out_keys
+    cp.add("Every record mapped", mapped_all,
+           f"{n} clean records -> {len(out)} {tentity.target_name} records, keys identical" if mapped_all
+           else f"{n} in, {len(out)} out; {len(in_keys - out_keys)} keys dropped, {len(out_keys - in_keys)} keys invented")
+
+    consumed = set()
+    for tf in tentity.fields:
+        consumed |= set(tf.sources)
+    carried_off = [f for f in schema.field_names if f in df.columns and f not in consumed
+                   and (~df[f].map(is_blank)).any()]
+    cp.add("Source fields carried to target", not carried_off,
+           "every populated field has a target column" if not carried_off else
+           f"no {target.label} column for: {', '.join(carried_off)} (kept in the clean dataset)", "warning")
+    cp.add("Required target fields populated", not problems["required"],
+           "all required columns filled" if not problems["required"] else "; ".join(problems["required"]))
+    cp.add("Codes and units valid for target", not problems["code"],
+           "all codes, types and units translate" if not problems["code"] else "; ".join(problems["code"]))
+    cp.add("Field lengths within target limits", not problems["length"],
+           "all codes fit" if not problems["length"] else "; ".join(problems["length"]))
+    if problems["truncated"]:
+        cp.add("Text truncated to fit", False, "; ".join(problems["truncated"]), "warning")
+    cp.add("Nothing dropped", not problems["lost"], "every source value converted" if not problems["lost"]
+           else "; ".join(problems["lost"]))
+    cp.add("Nothing invented", not problems["invented"], "no target value without a source value"
+           if not problems["invented"] else f"unexpected values in {', '.join(problems['invented'])}")
+    custom = sorted(set(target.uom_map.get(u, u) for u in used_units if u in target.custom_uoms))
+    if custom:
+        cp.add("Units to create in target", False,
+               f"create these units in {target.label} before loading: {', '.join(custom)}", "warning")
+    consts = [f"{tf.name}={tf.default}" for tf in tentity.fields if tf.kind == "const"]
+    if consts:
+        notes.append("Configuration defaults (check before loading): " + ", ".join(consts))
+    notes += [f"{tf.name}: {tf.note}" for tf in tentity.fields if tf.note]
+    return out, cp, notes
+
+
+def convert(source: Union[CleanResult, PathLike, SourceData], target: Union[str, ERPTarget],
+            entities: Optional[List[str]] = None, value_maps: Optional[Dict[str, Dict[str, Dict]]] = None,
+            truncate: bool = True) -> ConversionResult:
+    """Convert a clean dataset into the chosen ERP's import format (Checkpoint 2).
+
+    ``value_maps`` holds optional cross-reference tables per entity and target
+    column, e.g. ``{"item": {"ITCL": {"ELECTRONICS": "ELEC"}}}``.
+    """
+    tgt = target if isinstance(target, ERPTarget) else get_target(target)
+    tables = _clean_tables(source)
+    out: Dict[str, ConvertedTable] = {}
+    for key, (entity, df, manifest) in tables.items():
+        if entities and entity not in entities:
+            continue
+        schema = get_schema(entity)
+        tentity = tgt.entity(entity)
+        mapped, cp2, notes = map_table(df, schema, tgt, tentity, (value_maps or {}).get(entity), truncate)
+        out[key] = ConvertedTable(entity, schema, tentity, df.reset_index(drop=True), mapped, cp2, manifest, notes)
+    return ConversionResult(tgt, out, clean_result=source if isinstance(source, CleanResult) else None)
+
+
+# --------------------------------------------------------------------------
+# Finish (Stage 2, step 4) + Checkpoint 3
+# --------------------------------------------------------------------------
+
+def _fingerprint(conv: ConversionResult) -> str:
+    h = hashlib.sha256()
+    for key in sorted(conv.tables):
+        h.update(key.encode())
+        h.update(conv.tables[key].output.to_csv(index=False).encode("utf-8"))
+    return h.hexdigest()
+
+
+def finalize(conv: ConversionResult, force: bool = False) -> ConversionResult:
+    """Run Checkpoint 3 and mark the master data as migrated if everything reconciles."""
+    failed_cp2 = [t.checkpoint2 for t in conv.tables.values() if not t.checkpoint2.passed]
+    if failed_cp2 and not force:
+        raise CheckpointError(failed_cp2[0])
+    for t in conv.tables.values():
+        cp = CheckpointResult(3, "Final check", f"{t.schema.label} -> {conv.target.label}")
+        m = t.manifest or {}
+        n_src, n_out = len(t.source), len(t.output)
+        if m.get("raw_rows") is not None:
+            accounted = int(m.get("clean_rows", 0)) + int(m.get("rejected_rows", 0)) + \
+                int(m.get("merged_rows", 0)) + int(m.get("exact_duplicates_removed", 0))
+            ok = accounted == int(m["raw_rows"]) and int(m.get("clean_rows", n_src)) == n_src == n_out
+            cp.add("Row counts reconcile", ok,
+                   f"source {m['raw_rows']} = clean {m.get('clean_rows')} + held back {m.get('rejected_rows')} + "
+                   f"merged {m.get('merged_rows')} + duplicates {m.get('exact_duplicates_removed')}; "
+                   f"clean {n_src} = output {n_out}")
+        else:
+            cp.add("Row counts reconcile", n_src == n_out, f"clean {n_src} = output {n_out} (no Stage 1 manifest found)")
+
+        # totals: every numeric source field that reaches the target must sum to the same amount
+        src_totals = _numeric_totals(t.source, t.schema)
+        if m.get("totals"):
+            for f, v in m["totals"].items():
+                if f in src_totals and abs(src_totals[f] - float(v)) > TOLERANCE:
+                    cp.add(f"Clean file total {f}", False,
+                           f"clean file sums to {src_totals[f]:,.2f} but Stage 1 produced {float(v):,.2f}")
+        rules: Dict[str, List[tuple]] = {}
+        for tf in t.target_entity.fields:
+            if tf.reconcile:
+                rules.setdefault(tf.reconcile[0], []).append((tf.name, tf.reconcile[1], True))
+            elif tf.kind == "number" and tf.source:
+                rules.setdefault(tf.source, []).append((tf.name, 1.0, False))
+        if not rules:
+            cp.add("Totals match", True, "no numeric fields to reconcile", "info")
+        for f, cols in rules.items():
+            explicit = [c for c in cols if c[2]]
+            cols = explicit or cols[:1]   # a field copied to several columns is counted once
+            total = 0.0
+            for name, sign, _ in cols:
+                total += sign * sum(float(v) for v in t.output[name]
+                                    if isinstance(v, (int, float)) and not isinstance(v, bool) and not pd.isna(v))
+            expected = src_totals.get(f, 0.0)
+            cp.add(f"Totals match: {f}", abs(total - expected) <= TOLERANCE,
+                   f"source {expected:,.2f} = output {total:,.2f}")
+
+        key_src = t.target_entity.field(t.target_entity.key).source
+        same_keys = set(t.source[key_src]) == set(t.output[t.target_entity.key])
+        cp.add("Keys reconcile", same_keys, "same record keys in source and output" if same_keys else "key sets differ")
+        complete = t.checkpoint2.passed and (m.get("checkpoint1_passed", True) is not False)
+        cp.add("Finite dataset complete", complete,
+               "checkpoints 1 and 2 passed; dataset closed for migration" if complete
+               else "an earlier checkpoint did not pass")
+        t.checkpoint3 = cp
+    conv.migrated = all(t.checkpoint3.passed for t in conv.tables.values())
+    conv.migrated_at = datetime.now().isoformat(timespec="seconds")
+    conv.fingerprint = _fingerprint(conv)
+    return conv
+
+
+def load_value_maps(path: PathLike) -> Dict[str, Dict[str, Dict]]:
+    """Read a cross-reference table (CSV or Excel) of old -> new code values.
+
+    Columns: entity, target_field, source_value, target_value. Example row:
+    ``customer, TEPY, NET30, 030`` turns NET30 into 030 in Infor's TEPY column.
+    """
+    from pathlib import Path as _P
+    p = _P(path)
+    df = pd.read_excel(p, dtype=str) if p.suffix.lower() in (".xlsx", ".xls") else pd.read_csv(p, dtype=str)
+    df.columns = [c.strip().lower() for c in df.columns]
+    need = {"entity", "target_field", "source_value", "target_value"}
+    if not need <= set(df.columns):
+        raise ValueError(f"value map needs columns {sorted(need)}")
+    maps: Dict[str, Dict[str, Dict]] = {}
+    for _, r in df.fillna("").iterrows():
+        maps.setdefault(r["entity"].strip().lower(), {}).setdefault(r["target_field"].strip(), {})[
+            r["source_value"].strip()] = r["target_value"].strip()
+    return maps
