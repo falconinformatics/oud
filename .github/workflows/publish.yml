@@ -1,0 +1,78 @@
+name: Publish
+
+# Runs only when someone starts it by hand (Actions > Publish > Run workflow). A push, a tag or a GitHub
+# Release never uploads anything. All of CI must pass first.
+#
+# Uses PyPI "Trusted Publishing": no password or token is stored here. One-time setup:
+#   1. On TestPyPI and on PyPI, add a pending trusted publisher: project squid-mdq, owner falconinformatics,
+#      repository squid, workflow publish.yml, environment testpypi or pypi.
+#   2. In the GitHub repository settings, create the environments testpypi and pypi, and give pypi a
+#      required reviewer, so every real release has to be approved.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Where to publish (testpypi is the practice site)"
+        type: choice
+        options: [testpypi, pypi]
+        default: testpypi
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: A PyPI release must come from the tag that matches the package version
+        if: inputs.target == 'pypi'
+        run: |
+          expected="refs/tags/v$(sed -nE 's/^__version__ = "(.+)"/\1/p' src/squid/__init__.py | tr -d '\r')"
+          if [ "$GITHUB_REF" != "$expected" ]; then
+            echo "::error::Run this from $expected (current ref: $GITHUB_REF)"; exit 1
+          fi
+      - run: python -m pip install build twine
+      - run: python -m build
+      - run: python -m twine check --strict dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: dist/
+
+  publish-testpypi:
+    needs: build
+    if: inputs.target == 'testpypi'
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-pypi:
+    needs: build
+    if: inputs.target == 'pypi'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
