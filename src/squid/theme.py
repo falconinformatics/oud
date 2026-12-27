@@ -1,7 +1,8 @@
 """Look and feel of the desktop app: colours, fonts and ttk styles.
 
 Plain tkinter only. The rounded shapes are small PNGs generated at start-up, so
-the app needs no image library and stays sharp at any display scaling.
+the app needs no image library and stays sharp at any display scaling. The logo
+and window icon are PNGs in the assets folder, one per size.
 """
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import struct
 import sys
 import tkinter as tk
 import zlib
+from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import ttk
 from typing import Dict, Optional
@@ -25,6 +27,10 @@ INK, MUTED, DISABLED = "#1B2B38", "#566878", "#8E9CA8"
 ON_NAVY, ON_NAVY_MUTED = "#FFFFFF", "#AFC5D6"
 GOOD, WARN, BAD = "#1B7A43", "#8F5B00", "#B3261E"
 
+ASSETS = Path(__file__).parent / "assets"
+LOGO_WIDTHS = (200, 250, 300, 400)   # 100, 125, 150 and 200 % display scaling
+ICON_SIZES = (256, 64, 48, 32, 16)
+
 
 def enable_high_dpi() -> None:
     """Ask Windows for real pixels, so text is not blurred by display scaling. Call before Tk()."""
@@ -34,6 +40,16 @@ def enable_high_dpi() -> None:
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except (AttributeError, OSError):
             pass   # older Windows, or already set by the host process
+
+
+def use_own_taskbar_icon() -> None:
+    """Without its own id, Windows shows the Python icon on the taskbar. Call before Tk()."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("FalconInformatics.Squid")
+        except (AttributeError, OSError):
+            pass
 
 
 def _rgb(colour: str):
@@ -94,6 +110,19 @@ class Theme:
     def dot(self, size: int, fill: str) -> tk.PhotoImage:
         n = self.px(size)
         return self.shape(n, n, n / 2, fill)
+
+    def _asset(self, name: str) -> tk.PhotoImage:
+        if name not in self._images:
+            self._images[name] = tk.PhotoImage(master=self.root, file=str(ASSETS / name))
+        return self._images[name]
+
+    def logo(self) -> tk.PhotoImage:
+        """The widest logo that fits the sidebar at this display scaling."""
+        fitting = [w for w in LOGO_WIDTHS if w <= self.px(LOGO_WIDTHS[0])]
+        return self._asset(f"logo_{max(fitting)}.png")
+
+    def icons(self):
+        return [self._asset(f"icon_{n}.png") for n in ICON_SIZES]
 
     def _chevron(self, colour: str) -> tk.PhotoImage:
         w, h, s = self.px(24), self.px(12), self.scale

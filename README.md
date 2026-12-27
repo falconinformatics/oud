@@ -1,3 +1,5 @@
+![SQUID - Enterprise Master Data Quality Toolkit](docs/squid-logo.jpg)
+
 # SQUID - Standard Quality & Unified Information Data
 
 Pre-ERP master data cleansing and migration. Squid takes messy legacy master data (Excel, CSV or SQLite),

@@ -205,6 +205,7 @@ class Choice(ttk.Frame):
 class SquidApp(tk.Tk):
     def __init__(self):
         th.enable_high_dpi()
+        th.use_own_taskbar_icon()
         super().__init__()
         self.theme = th.Theme(self)
         px = self.px = self.theme.px
@@ -213,7 +214,7 @@ class SquidApp(tk.Tk):
         w, h = min(px(1360), int(screen_w * 0.94)), min(px(840), screen_h - px(90))
         self.geometry(f"{w}x{h}+{(screen_w - w) // 2}+{max(0, (screen_h - h - px(70)) // 2)}")
         self.minsize(min(px(1220), w), min(px(660), h))
-        self.iconphoto(True, *(self.theme.shape(n, n, n / 5, th.BLUE) for n in (64, 32, 16)))
+        self.iconphoto(True, *self.theme.icons())
 
         self.clean_result = None
         self.conversion = None
@@ -271,8 +272,9 @@ class SquidApp(tk.Tk):
 
         brand = ttk.Frame(bar, style="Nav.TFrame")
         brand.grid(sticky="w", pady=(0, px(26)))
-        ttk.Label(brand, text="Squid", style="Brand.TLabel").grid(sticky="w")
-        ttk.Label(brand, text="Master data for every ERP", style="NavMuted.TLabel").grid(sticky="w")
+        ttk.Label(brand, text="Squid", image=t.logo(), style="Brand.TLabel").grid(sticky="w")
+        ttk.Label(brand, text="Enterprise Master Data\nQuality Toolkit", style="NavMuted.TLabel").grid(
+            sticky="w", pady=(px(8), 0))
 
         ttk.Label(bar, text="Stages", style="NavHead.TLabel").grid(sticky="w", pady=(0, px(6)))
         self.nav_marks = {}
