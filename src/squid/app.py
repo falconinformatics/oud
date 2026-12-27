@@ -13,7 +13,7 @@ import pandas as pd
 
 from . import __version__, theme as th
 from .clean import CleanOptions, clean
-from .convert import convert, finalize, load_value_maps
+from .convert import convert, finalize, load_value_maps, table_label
 from .erp import list_targets
 from .export import csv_names, export_all, write_erp_excel
 from .reports import write_excel_report, write_pdf_report
@@ -37,6 +37,14 @@ def _fmt(v) -> str:
 def _shorten(text: str, limit: int = 40) -> str:
     """Keep the start and the extension of a long file name."""
     return text if len(text) <= limit else f"{text[:limit - 12]}...{text[-9:]}"
+
+
+def _files_label(paths, limit: int = 40) -> str:
+    """One file by its name; several as a number and as many names as fit."""
+    if len(paths) == 1:
+        return _shorten(paths[0].name, limit)
+    text = f"{len(paths)} files: " + ", ".join(p.name for p in paths)
+    return text if len(text) <= limit else text[:limit - 3] + "..."
 
 
 def _count(n: int, noun: str) -> str:
@@ -219,7 +227,7 @@ class SquidApp(tk.Tk):
         self.clean_result = None
         self.conversion = None
         self.value_maps = None
-        self.source_path = None
+        self.source_paths = []
         self.clean_path = None
         self.stage2_source = None
         self.busy = False
@@ -421,7 +429,11 @@ class SquidApp(tk.Tk):
         top = self._card(page)
         top.grid(row=1, sticky="ew")
         top.columnconfigure(1, weight=1)
-        self._button(top, "Choose file", self.pick_source).grid(row=0, column=0)
+        pick = ttk.Frame(top, style="Surface.TFrame")
+        pick.grid(row=0, column=0)
+        self._button(pick, "Choose files", self.pick_source).grid(row=0, column=0)
+        self.btn_add = self._button(pick, "Add more", lambda: self.pick_source(add=True), state="disabled")
+        self.btn_add.grid(row=0, column=1, padx=(px(8), 0))
         self.src_label = ttk.Label(top, text="No file chosen", style="Muted.TLabel")
         self.src_label.grid(row=0, column=1, sticky="w", padx=px(12))
         ttk.Label(top, text="Home country", style="Body.TLabel").grid(row=0, column=2)
@@ -433,9 +445,9 @@ class SquidApp(tk.Tk):
 
         self.clean_empty = self._empty(
             page, "Start with your legacy master data",
-            "Choose an Excel, CSV or SQLite file holding customers, vendors, items, products or a chart of accounts. "
+            "Choose one or more Excel, CSV or SQLite files holding customers, vendors, items, products or a chart of accounts. "
             "Squid recognises column names from SAP, Oracle, Odoo, Infor M3 and Dynamics.",
-            "Choose file", self.pick_source)
+            "Choose files", self.pick_source)
         self.clean_empty.grid(row=2, sticky="nsew", pady=(px(12), 0))
 
         body = self.clean_body = ttk.Frame(page)
@@ -490,17 +502,21 @@ class SquidApp(tk.Tk):
         self.btn_to_stage2 = self._button(foot, "Continue to Convert", self.to_stage2, primary=True, state="disabled")
         self.btn_to_stage2.grid(row=0, column=4)
 
-    def pick_source(self):
+    def pick_source(self, add=False):
+        """Choose the source files; ``add`` keeps those already chosen, for files in another folder."""
         if self.busy:
             return
-        p = filedialog.askopenfilename(title="Choose master data", filetypes=[
+        picked = filedialog.askopenfilenames(title="Add master data" if add else "Choose master data", filetypes=[
             ("Master data", "*.xlsx *.xlsm *.xls *.csv *.txt *.db *.sqlite *.sqlite3"), ("All files", "*.*")])
-        if p:
-            self.source_path = Path(p)
-            self.src_label.configure(text=_shorten(self.source_path.name), style="Field.TLabel")
+        if picked:
+            before = self.source_paths if add else []
+            self.source_paths = list(dict.fromkeys([*before, *(Path(p).resolve() for p in picked)]))
+            self.src_label.configure(text=_files_label(self.source_paths), style="Field.TLabel")
             self.btn_clean.configure(state="normal")
+            self.btn_add.configure(state="normal")
             self._reset_clean()
-            self.status.set("File chosen. Select Clean data to start.")
+            self.status.set("File chosen. Select Clean data to start." if len(self.source_paths) == 1 else
+                            f"{_files_label(self.source_paths, 110)}. Select Clean data to start.")
 
     def _reset_clean(self):
         """Results on screen always belong to the file named above them."""
@@ -512,7 +528,7 @@ class SquidApp(tk.Tk):
 
     def do_clean(self):
         home = self.home.get().strip().upper() or None
-        self.run_bg("Cleaning", lambda: clean(self.source_path, CleanOptions(home_country=home)), self.after_clean,
+        self.run_bg("Cleaning", lambda: clean(self.source_paths, CleanOptions(home_country=home)), self.after_clean,
                     self._reset_clean)
 
     def after_clean(self, res):
@@ -545,7 +561,7 @@ class SquidApp(tk.Tk):
             self.summary_tree.selection_set(next((e for e, t in res.tables.items() if not t.passed),
                                                  next(iter(res.tables))))
         else:
-            self.status.set("No master data was recognised in this file.")
+            self.status.set("No master data was recognised in the chosen files.")
             self.clean_table.clear()
             self.preview_title.configure(text="Clean records")
             self.preview_caption.configure(text="")
@@ -579,7 +595,7 @@ class SquidApp(tk.Tk):
         if t is None:
             return
         self.clean_table.fill(t.output_frame(lineage=False))
-        self.preview_title.configure(text=f"Clean records: {t.schema.label}")
+        self.preview_title.configure(text=f"Clean records: {t.checkpoint1.entity}")
         self.preview_caption.configure(text=_records(len(t.clean)))
         self.checks_caption.configure(text=t.schema.label)
         ready = t.readiness
@@ -616,7 +632,7 @@ class SquidApp(tk.Tk):
     def to_stage2(self):
         if self.busy:
             return
-        self._set_dataset(self.clean_result, "From stage 1: " + _shorten(self.source_path.name, 32))
+        self._set_dataset(self.clean_result, "From stage 1: " + _files_label(self.source_paths, 32))
         self.show_page("convert")
 
     # ------------------------------------------------------------ Stage 2
@@ -722,10 +738,10 @@ class SquidApp(tk.Tk):
     def load_clean(self):
         if self.busy:
             return
-        p = filedialog.askopenfilename(title="Load clean dataset", filetypes=[
-            ("Clean dataset", "*.xlsx *.csv *.db *.sqlite"), ("All files", "*.*")])
-        if p:
-            self._set_dataset(Path(p), _shorten(Path(p).name))
+        picked = [Path(p) for p in filedialog.askopenfilenames(title="Load clean dataset", filetypes=[
+            ("Clean dataset", "*.xlsx *.csv *.db *.sqlite"), ("All files", "*.*")])]
+        if picked:
+            self._set_dataset(picked, _files_label(picked))
 
     def load_map(self):
         if self.busy:
@@ -797,11 +813,11 @@ class SquidApp(tk.Tk):
         self._enable_downloads(False)
         for w in self.entity_bar.winfo_children():
             w.destroy()
-        for key, t in conv.tables.items():
+        for i, (key, t) in enumerate(conv.tables.items()):
             mark = "\u2713" if t.checkpoint2.passed else "\u2715"
-            ttk.Radiobutton(self.entity_bar, text=f"{mark}  {t.schema.label}", value=key, variable=self.entity,
+            ttk.Radiobutton(self.entity_bar, text=f"{mark}  {_shorten(table_label(t, conv.tables), 36)}", value=key, variable=self.entity,
                             style="Tab.TRadiobutton", command=self.show_windows, cursor="hand2"
-                            ).pack(side="left", padx=(0, self.px(6)))
+                            ).grid(row=i // 5, column=i % 5, sticky="w", padx=(0, self.px(6)), pady=(0, self.px(4)))
         failed = [k for k, t in conv.tables.items() if not t.checkpoint2.passed]
         if failed:
             self.entity.set(failed[0])

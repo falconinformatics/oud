@@ -13,6 +13,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+from .reference import POSTING_TYPES
+
 # Field kinds drive standardisation and validation.
 KINDS = (
     "id",            # primary key code: upper-cased, trimmed, must be unique
@@ -222,7 +224,7 @@ ITEM = EntitySchema(
             "unit_price", "sales_price", "sale_price", "list_price", "selling_price", "sapr",
             "retail_price", "mrp")),
         FieldSpec("barcode", "code", aliases=("ean", "upc", "gtin", "ean11", "bar_code")),
-        FieldSpec("weight", "number", aliases=("net_weight", "gross_weight", "ntgew", "grwe")),
+        FieldSpec("weight", "number", aliases=("net_weight", "ntgew", "netproductweight")),
         FieldSpec("weight_uom", "uom", aliases=("weight_unit", "gewei")),
         FieldSpec("status", "bool", aliases=("active", "is_active", "isactive", "enabled")),
     ),
@@ -247,7 +249,7 @@ PRODUCT = EntitySchema(
             "uom", "unit", "unit_of_measure", "base_unit", "base_unit_of_measure", "uom_id", "meins")),
         FieldSpec("product_type", "item_type", expected=True, aliases=(
             "type", "item_type", "detailed_type", "producttype", "mtart")),
-        FieldSpec("weight", "number", aliases=("net_weight", "gross_weight")),
+        FieldSpec("weight", "number", aliases=("net_weight", "netproductweight")),
         FieldSpec("weight_uom", "uom", aliases=("weight_unit",)),
         FieldSpec("status", "bool", aliases=("active", "is_active", "isactive", "enabled")),
     ),
@@ -267,6 +269,7 @@ COA = EntitySchema(
         FieldSpec("account_type", "account_type", mandatory=True, aliases=(
             "type", "acct_type", "gl_type", "category", "classification", "account_category",
             "main_account_type", "mainaccounttype", "ktoks", "account_class", "nature")),
+        FieldSpec("posting_type", "text"),   # Posting / Heading / Total..., see posting_type_columns
         FieldSpec("parent_account", "code", expected=True, aliases=(
             "parent", "parent_code", "parent_account_code", "group_account", "summary_account",
             "rollup", "header_account")),
@@ -277,6 +280,21 @@ COA = EntitySchema(
     ),
     ("coa", "chart", "account", "gl", "ledger"),
 )
+
+
+def posting_type_columns(df) -> Dict[str, str]:
+    """Find a Business Central 'Account Type' column, which holds Posting, Heading or a kind of total.
+
+    Its name also fits ``account_type``, so only the values can tell the two apart.
+    """
+    keys = COA.field("account_type").match_keys
+    for c in df.columns:
+        if norm_header(c) in keys:
+            values = {norm_header(v) for v in df[c].dropna()} - {""}
+            if values and values <= set(POSTING_TYPES):
+                return {c: "posting_type"}
+    return {}
+
 
 SCHEMAS: Dict[str, EntitySchema] = {s.name: s for s in (PRODUCT, ITEM, COA, CUSTOMER, VENDOR)}
 

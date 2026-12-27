@@ -34,6 +34,7 @@ class TargetField:
     default: Any = None
     transform: Optional[Callable[[Any], Any]] = None
     fn: Optional[Callable[[pd.DataFrame], pd.Series]] = None
+    detail: Optional[str] = None   # finer field that is used instead of ``source`` where ``values`` knows it
     consumes: Tuple[str, ...] = ()
     reconcile: Optional[Tuple[str, float]] = None   # (canonical numeric field, sign) for CP3 totals
     unique: bool = False       # two records may not share a value, or the ERP overwrites one
@@ -55,6 +56,7 @@ class TargetEntity:
     file_stem: str = ""
     note: str = ""
     headings: str = ""     # what to do with heading accounts, for ERPs that have no such record
+    totals: str = ""       # what to do with total accounts after loading, for ERPs that have them
     table: str = ""        # ERP table the records land in, when several entities share one; default target_name
 
     def field(self, name: str) -> TargetField:

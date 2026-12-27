@@ -10,10 +10,10 @@ import pandas as pd
 from .checkpoints import CheckpointResult
 from .classification import classify
 from .duplicates import find_duplicates, merge_key_duplicates
-from .io import PathLike, SourceData, load, write_tables
-from .schemas import BLOCKED_HEADERS, EntitySchema, detect_entity, get_schema, norm_header
+from .io import PathLike, SourceData, load, table_key, write_tables
+from .schemas import BLOCKED_HEADERS, EntitySchema, detect_entity, get_schema, norm_header, posting_type_columns
 from .scoring import dataset_score, profile, record_scores
-from .standardize import is_blank, read_blocked, standardize_frame, weights_to_kg
+from .standardize import account_detail, is_blank, read_blocked, standardize_frame, weights_to_kg
 from .validation import completeness, validate
 
 # Mandatory fields Squid can derive when the source has no such column.
@@ -168,10 +168,18 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
     cp1 = CheckpointResult(1, "Source check", schema.label)
     cp1.add("File opens", True, f"table {source_name!r} read with {len(raw_df.columns)} columns", "info")
 
-    mapping = schema.map_columns(list(raw_df.columns), opt.column_maps.get(source_name))
+    overrides = dict(opt.column_maps.get(source_name) or {})
+    derivable = DERIVABLE.get(entity, set())
+    if entity == "coa":
+        found = {c: f for c, f in posting_type_columns(raw_df).items() if c not in overrides}
+        if "posting_type" not in overrides.values():
+            overrides.update(found)
+        if "posting_type" in overrides.values():
+            derivable = set()       # such a chart has its own number ranges, so types are not guessed from them
+    mapping = schema.map_columns(list(raw_df.columns), overrides)
     unmapped = [c for c in raw_df.columns if c not in mapping]
     mapped_fields = set(mapping.values())
-    missing = [f for f in schema.mandatory if f not in mapped_fields and f not in DERIVABLE.get(entity, set())]
+    missing = [f for f in schema.mandatory if f not in mapped_fields and f not in derivable]
     cp1.add("Required columns present", not missing,
             "all mandatory columns found" if not missing else f"missing mandatory columns: {', '.join(missing)}")
     cp1.add("Column mapping", True, "; ".join(f"{s} -> {d}" for s, d in mapping.items()), "info")
@@ -183,7 +191,7 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
     for src, dst in mapping.items():
         df[dst] = raw_df[src].astype(object)
     for f in schema.field_names:
-        if f not in df.columns and f in DERIVABLE.get(entity, set()):
+        if f not in df.columns and f in derivable:
             df[f] = None
     for src in unmapped:
         df[f"src_{src}"] = raw_df[src].astype(object)
@@ -202,6 +210,8 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
         logs.extend({"_squid_row": r, "field": "status", "before": b, "after": a,
                      "step": f"standardize: '{blocked}' column read as the opposite of active"}
                     for r, b, a in zip(std["_squid_row"], raw_canon["status"], std["status"]))
+    if "account_type" in mapped_fields:
+        std["account_subtype"] = raw_canon["account_type"].map(account_detail).astype(object)
     std, wlog = weights_to_kg(std)
     logs.extend(wlog)
     source_std = std
@@ -341,9 +351,9 @@ def readiness_for(cp: CheckpointResult, score: Dict[str, float], clean_rows: int
     return {"ready": not reasons, "reasons": reasons, "notes": notes}
 
 
-def clean(source: Union[PathLike, SourceData, pd.DataFrame, Dict[str, pd.DataFrame]],
+def clean(source: Union[PathLike, List[PathLike], SourceData, pd.DataFrame, Dict[str, pd.DataFrame]],
           options: Optional[CleanOptions] = None, **kwargs) -> CleanResult:
-    """Run Stage 1 on a file path, a loaded SourceData, or DataFrame(s).
+    """Run Stage 1 on a file path or a list of them, a loaded SourceData, or DataFrame(s).
 
     Keyword arguments are forwarded to :class:`CleanOptions`, e.g.
     ``clean("legacy.xlsx", home_country="PK")``.
@@ -359,12 +369,16 @@ def clean(source: Union[PathLike, SourceData, pd.DataFrame, Dict[str, pd.DataFra
     tables: Dict[str, CleanTable] = {}
     skipped: Dict[str, str] = {}
     for name, df in source.tables.items():
-        res = clean_table(df, name, options=opt)
+        entity = opt.entities.get(name) or detect_entity(df.columns, source.sheet(name))[0]
+        res = clean_table(df, name, entity, opt)
         if isinstance(res, str):
             skipped[name] = res
             continue
         key = res.entity
         if key in tables:  # two sheets of the same entity: keep both, distinct names
-            key = f"{res.entity}_{name}"
+            key = table_key(res.entity, name, tables)
         tables[key] = res
+    for t in tables.values():      # say which table a check belongs to when several hold the same entity
+        if sum(o.entity == t.entity for o in tables.values()) > 1:
+            t.checkpoint1.entity = f"{t.schema.label} ({t.source_name})"
     return CleanResult(source, tables, skipped)

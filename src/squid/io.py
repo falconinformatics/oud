@@ -5,7 +5,7 @@ import json
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Iterable, Optional, Union
+from typing import Dict, Iterable, List, Optional, Sequence, Union
 
 import pandas as pd
 
@@ -26,10 +26,25 @@ class SourceError(Exception):
 
 @dataclass
 class SourceData:
-    """Raw tables as loaded from one input file."""
+    """Raw tables as loaded from one or more input files."""
     path: Optional[Path]
     tables: Dict[str, pd.DataFrame]
     manifest: Dict[str, dict] = field(default_factory=dict)
+    paths: List[Path] = field(default_factory=list)          # every input file; ``path`` is set for a single one
+    sheets: Dict[str, str] = field(default_factory=dict)     # {table: its own name}, when the file name was added
+
+    def sheet(self, name: str) -> str:
+        """The table's name inside its file, which hints at what it holds."""
+        return self.sheets.get(name, name)
+
+    def manifest_for(self, name: str, entity: str) -> dict:
+        """Stage 1 record of a table. CSV and database names are simplified on saving, so compare them that way."""
+        if name in self.manifest:
+            return self.manifest[name]
+        by_slug = {_slug(k): v for k, v in self.manifest.items()}
+        if _slug(name) in by_slug:
+            return by_slug[_slug(name)]
+        return self.manifest.get(entity, {}) if entity not in self.tables else {}   # else it is that table's
 
     def __iter__(self):
         return iter(self.tables.items())
@@ -55,11 +70,13 @@ def _drop_empty(df: pd.DataFrame) -> pd.DataFrame:
     return df.loc[mask].reset_index(drop=True) if len(df) else df
 
 
-def load(path: PathLike, sheets: Optional[Iterable[str]] = None) -> SourceData:
-    """Load every table from an Excel workbook, CSV file or SQLite database.
+def load(path: Union[PathLike, Sequence[PathLike]], sheets: Optional[Iterable[str]] = None) -> SourceData:
+    """Load every table from an Excel workbook, CSV file or SQLite database, or from a list of them.
 
     All values are read as text so leading zeros in codes survive.
     """
+    if isinstance(path, (list, tuple)):
+        return _load_many(path, sheets)
     path = Path(path)
     if not path.exists():
         raise SourceError(f"File not found: {path}")
@@ -106,7 +123,32 @@ def load(path: PathLike, sheets: Optional[Iterable[str]] = None) -> SourceData:
     tables = {k: v for k, v in tables.items() if len(v.columns)}
     if not tables:
         raise SourceError(f"{path.name} contains no readable tables")
-    return SourceData(path, tables, manifest)
+    return SourceData(path, tables, manifest, [path])
+
+
+def _load_many(paths: Sequence[PathLike], sheets: Optional[Iterable[str]]) -> SourceData:
+    """Load several files as one source. A file that cannot be read stops the load, so none is left out unnoticed."""
+    files = list(dict.fromkeys(Path(p).resolve() for p in paths))     # the same file twice is one file
+    if not files:
+        raise SourceError("No file was given")
+    if len(files) == 1:
+        return load(files[0], sheets)
+    out = SourceData(None, {}, paths=files)
+    taken = set()
+    for p in files:
+        src = load(p, sheets)
+        for sheet, df in src.tables.items():
+            base = p.stem if p.suffix.lower() in CSV_EXT else f"{p.stem} - {sheet}"
+            name, n = base, 1
+            while name.lower() in taken:       # files with one name in two folders
+                n += 1
+                name = f"{base} ({n})"
+            taken.add(name.lower())
+            out.tables[name], out.sheets[name] = df, sheet
+            record = src.manifest_for(sheet, sheet)
+            if record:
+                out.manifest[name] = record
+    return out
 
 
 def from_frames(frames: Dict[str, pd.DataFrame]) -> SourceData:
@@ -186,6 +228,18 @@ def _safe(df: pd.DataFrame) -> pd.DataFrame:
 def _slug(name: str) -> str:
     import re
     return re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_").lower() or "table"
+
+
+def table_key(entity: str, name: str, used: Iterable[str]) -> str:
+    """Name for a second table of one entity: valid and distinct as Excel sheet, CSV file and database table."""
+    import re
+    base = re.sub(r"[\[\]:*?/\\']", "_", f"{entity}_{name}")
+    taken = {_slug(u) for u in used}
+    key, n = base[:31].strip(), 1
+    while _slug(key) in taken:
+        n += 1
+        key = f"{base[:30 - len(str(n))].strip()}_{n}"
+    return key
 
 
 def style_sheet(ws) -> None:

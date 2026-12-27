@@ -12,7 +12,7 @@ import re
 
 import pandas as pd
 
-from ..reference import ISO2_TO_ISO3, UOM_CANONICAL
+from ..reference import ACCOUNT_DETAILS, ISO2_TO_ISO3, POSTING_TYPES, UOM_CANONICAL
 from ..standardize import is_blank
 from .base import ERPTarget, TargetEntity, TargetField as F, register_target
 
@@ -136,7 +136,8 @@ D365 = register_target(ERPTarget(
             F("OPENINGBALANCE", "opening_balance", "number",
               note="load as an opening journal; kept here for reconciliation"),
             F("ISSUSPENDED", "status", "enum", values={True: "No", False: "Yes"}),
-        ], file_stem="MainAccounts"),
+        ], file_stem="MainAccounts",
+            headings="They are written with their basic type: set Main account type to Total or Reporting in F&O"),
     },
     D365_UOM,
     note="Import through Data management (DMF) using the entity named on each sheet.",
@@ -210,16 +211,19 @@ BC = register_target(ERPTarget(
         "coa": TargetEntity("coa", "G-L Account", "No.", [
             F("No.", "account_code", "key", True, 20),
             F("Name", "account_name", "text", True, 100),
-            F("Account Type", "posting", "enum", True, values={"Posting": "Posting", "Heading": "Heading"}),
+            F("Account Type", "posting", "enum", True, values={v: v for v in POSTING_TYPES.values()},
+              consumes=("posting_type",)),
             F("Income/Balance", "account_type", "enum", True, values=BAL),
-            F("Account Category", "account_type", "enum", True,
-              values={"Asset": "Assets", "Liability": "Liabilities", "Equity": "Equity",
+            F("Account Category", "account_type", "enum", True, detail="account_subtype",
+              values={"expense_direct_cost": "Cost of Goods Sold", "Asset": "Assets", "Liability": "Liabilities", "Equity": "Equity",
                       "Revenue": "Income", "Expense": "Expense"}),
             F("Indentation", kind="computed", fn=_indentation, consumes=("account_code", "parent_account"),
               note="shows the hierarchy; Business Central has no parent account field"),
             F("Opening Balance", "opening_balance", "number", note="post through a general journal"),
             F("Blocked", "status", "enum", values={True: "No", False: "Yes"}),
-        ], file_stem="GLAccount"),
+        ], file_stem="GLAccount",
+            totals="Run Indent Chart of Accounts after loading to fill Totaling for End-Total accounts, "
+                   "and enter it by hand for Total accounts"),
     },
     BC_UOM,
     note="Import through Configuration Packages (or Edit in Excel) using the table named on each sheet.",
@@ -294,7 +298,8 @@ INFOR = register_target(ERPTarget(
             F("CUCD", "currency", "code", max_length=3),
             F("OPBAL", "opening_balance", "number"),
             F("STAT", "status", "enum", values={True: "20", False: "90"}),
-        ], file_stem="CRS630"),
+        ], file_stem="CRS630",
+            headings="They are written as ordinary accounts: check them before loading"),
     },
     INFOR_UOM,
     note="Load with M3 MI programs or Data Lake ingestion; check field lengths against your M3 version.",
@@ -385,10 +390,11 @@ ODOO = register_target(ERPTarget(
         "coa": TargetEntity("coa", "account.account", "code", [
             F("code", "account_code", "key", True, 64),
             F("name", "account_name", "text", True, 256),
-            F("account_type", "account_type", "enum", True,
-              values={"Asset": "asset_current", "Liability": "liability_current", "Equity": "equity",
+            F("account_type", "account_type", "enum", True, detail="account_subtype",
+              values={**{d: d for d in ACCOUNT_DETAILS}, "Asset": "asset_current", "Liability": "liability_current", "Equity": "equity",
                       "Revenue": "income", "Expense": "expense"},
-              note="refine to asset_receivable, asset_fixed, liability_payable... after import"),
+              note="kept where the source names a finer type; refine the rest (asset_receivable, "
+                   "liability_payable...) after import"),
             F("currency_id", "currency", "code", max_length=3),
             F("opening_debit", kind="computed", fn=_opening(1), consumes=("opening_balance",),
               reconcile=("opening_balance", 1)),

@@ -78,6 +78,10 @@ def _classify_coa(df, digit_rules, log):
         if col not in df.columns:
             df[col] = None
     codes = set(df["account_code"].dropna().astype(str))
+    stated = df["posting_type"] if "posting_type" in df.columns else None
+    if stated is not None:      # the source says which accounts are headings: only those can be parents
+        digit_rules = {}
+        codes = set(df.loc[stated.isin(["Heading", "Begin-Total"]), "account_code"].dropna().astype(str))
     for idx, r in df.iterrows():
         code = str(r["account_code"] or "")
         if is_blank(r["account_type"]) and code[:1] in digit_rules:
@@ -108,6 +112,8 @@ def _classify_coa(df, digit_rules, log):
     balances = df["opening_balance"] if "opening_balance" in df.columns else [None] * len(df)
     df["posting"] = ["Heading" if c in children and (is_blank(b) or b == 0) else "Posting"
                      for c, b in zip(df["account_code"], balances)]
+    if stated is not None:
+        df["posting"] = [guess if is_blank(s) else s for s, guess in zip(stated, df["posting"])]
 
 
 def _classify_party(df, schema, home_country, log):

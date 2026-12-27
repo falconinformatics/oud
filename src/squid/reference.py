@@ -182,6 +182,8 @@ ACCOUNT_TYPE_SYNONYMS = {
     "X": "Expense", "EXPENSE": "Expense", "EXPENSES": "Expense", "EXP": "Expense", "COST": "Expense",
     "COGS": "Expense", "COST OF SALES": "Expense", "COST OF GOODS SOLD": "Expense",
     "OPERATING EXPENSE": "Expense",
+    "COST OF REVENUE": "Expense", "COST OF REVENUES": "Expense", "COST OF INCOME": "Expense",
+    "DIRECT COST": "Expense", "DIRECT COSTS": "Expense",
     # names whose words point to the wrong statement
     "PREPAID EXPENSE": "Asset", "PREPAID EXPENSES": "Asset", "PREPAYMENT": "Asset", "PREPAYMENTS": "Asset",
     "ACCRUED INCOME": "Asset", "ACCRUED REVENUE": "Asset", "ACCUMULATED DEPRECIATION": "Asset",
@@ -202,8 +204,37 @@ ACCOUNT_TYPE_ENDINGS = {
 }
 ACCOUNT_TYPE_REVERSERS = {
     "PREPAID", "ACCRUED", "DEFERRED", "UNEARNED", "ADVANCE", "OUTSTANDING", "PROVISION", "PROVISIONS", "RESERVE",
-    "COMPREHENSIVE", "CAPITALISED", "CAPITALIZED", "UNBILLED", "PAYABLE", "RECEIVABLE", "ASSET", "LIABILITY",
+    "COST", "COSTS", "COMPREHENSIVE", "CAPITALISED", "CAPITALIZED", "UNBILLED", "PAYABLE", "RECEIVABLE", "ASSET", "LIABILITY",
 }
+
+# Finer account types, kept next to the five basic ones so that an ERP that has them gets them back.
+# {detail: (basic type, labels)}; the details are named as in Odoo, and only exact labels count.
+ACCOUNT_DETAILS = {
+    "asset_receivable": ("Asset", ("RECEIVABLE", "ACCOUNTS RECEIVABLE", "TRADE RECEIVABLES")),
+    "asset_cash": ("Asset", ("BANK AND CASH", "CASH AND BANK", "BANK", "CASH")),
+    "asset_current": ("Asset", ("CURRENT ASSETS", "CURRENT ASSET")),
+    "asset_non_current": ("Asset", ("NON CURRENT ASSETS", "NON CURRENT ASSET")),
+    "asset_prepayments": ("Asset", ("PREPAYMENTS", "PREPAYMENT", "PREPAID EXPENSES", "PREPAID EXPENSE")),
+    "asset_fixed": ("Asset", ("FIXED ASSETS", "FIXED ASSET")),
+    "liability_payable": ("Liability", ("PAYABLE", "ACCOUNTS PAYABLE", "TRADE PAYABLES")),
+    "liability_credit_card": ("Liability", ("CREDIT CARD",)),
+    "liability_current": ("Liability", ("CURRENT LIABILITIES", "CURRENT LIABILITY")),
+    "liability_non_current": ("Liability", ("NON CURRENT LIABILITIES", "NON CURRENT LIABILITY",
+                                            "LONG TERM LIABILITIES", "LONG TERM LIABILITY")),
+    "equity": ("Equity", ("EQUITY",)),
+    "equity_unaffected": ("Equity", ("CURRENT YEAR EARNINGS",)),
+    "income": ("Revenue", ("INCOME",)),
+    "income_other": ("Revenue", ("OTHER INCOME",)),
+    "expense": ("Expense", ("EXPENSES", "EXPENSE")),
+    "expense_depreciation": ("Expense", ("DEPRECIATION",)),
+    "expense_direct_cost": ("Expense", ("COST OF REVENUE", "COST OF GOODS SOLD", "COST OF SALES", "COGS")),
+}
+ACCOUNT_DETAIL_LOOKUP = {label: detail for detail, (_, labels) in ACCOUNT_DETAILS.items()
+                         for label in labels + (detail.replace("_", " ").upper(),)}
+
+# Business Central's Account Type says what an account is for, not whether it is an asset or a liability.
+POSTING_TYPES = {"posting": "Posting", "heading": "Heading", "total": "Total", "begintotal": "Begin-Total",
+                 "endtotal": "End-Total"}
 
 ITEM_TYPES = ("Inventory", "Service", "NonInventory")
 

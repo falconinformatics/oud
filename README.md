@@ -29,6 +29,7 @@ import squid
 
 cleaned = squid.clean("legacy.xlsx", home_country="PK")   # Stage 1
 print(cleaned.summary())
+cleaned = squid.clean(["customers.csv", "items.xlsx"])     # several files are cleaned together
 cleaned.save("out/clean.xlsx")                            # or .db, or format="csv"
 
 conv = squid.convert(cleaned, "d365fo")                   # Stage 2 (or convert("out/clean.xlsx", ...))
@@ -41,6 +42,7 @@ conv.export("out/")                                       # ERP Excel, CSVs, PDF
 ```powershell
 squid assess samples/legacy_master_data.xlsx
 squid clean  samples/legacy_master_data.xlsx -o out/clean.xlsx --home-country PK
+squid clean  customers.csv vendors.csv items.xlsx -o out/clean.xlsx    # several files together
 squid convert out/clean.xlsx -t infor -o out/infor --value-map samples/infor_value_map.csv
 squid run    samples/legacy_master_data.xlsx -t odoo -o out/odoo
 squid app    # desktop app
@@ -49,7 +51,7 @@ squid app    # desktop app
 ## Desktop app
 
 Run `squid-app` (or `python -m squid app`).
-- **Stage 1** lets you upload a file and clean it. You see Checkpoint 1, the scores and a preview, then save the clean dataset as Excel, CSV or a database.
+- **Stage 1** lets you choose one or more files and clean them together. **Add more** brings in files from another folder. You see Checkpoint 1, the scores and a preview, then save the clean dataset as Excel, CSV or a database.
 - **Stage 2** asks you to load the clean dataset and answer *"Your master data into which ERP system?"*. It then shows two windows side by side: your clean data on the left and the same records in ERP format on the right. Selecting a row on one side selects the matching record on the other. Next you click Finish, which runs Checkpoint 3, and download everything at once or each file separately.
 
 ## What is covered
@@ -77,7 +79,8 @@ Cleaning rules:
 
 **Value maps.** Use these when legacy codes do not fit the target, such as Infor's 3-character payment terms. Supply a cross-reference file with the columns `entity,target_field,source_value,target_value`. Examples are in `samples/`.
 
-- Weights are converted to kilograms. A weight without a unit is taken as kilograms, with a warning.
+- Weights are converted to kilograms. A weight without a unit is taken as kilograms, with a warning. Only net weight is converted; gross weight stays in the clean dataset.
+- Business Central's Posting, Heading and Total account types, and Odoo's finer account types (Receivable, Payable...), are kept and written back to those ERPs.
 - A "Blocked" or "Inactive" column is read as the opposite of active. Unclear values (`$`, `¥`, a country written `NA`) are held back.
 
 ## Company settings

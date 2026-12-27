@@ -87,6 +87,12 @@ def validate(df: pd.DataFrame, schema: EntitySchema) -> pd.DataFrame:
             issues.append(_issue(row, k, key, "error", "unique_key",
                                  "code is shared by records that are not the same; give each its own code", k))
 
+    if "posting_type" in df.columns:
+        for row, k, v in zip(df["_squid_row"], keys, df["posting_type"]):
+            if not is_blank(v) and v not in ref.POSTING_TYPES.values():
+                issues.append(_issue(row, k, "posting_type", "error", "posting_type",
+                                     f"must be one of {', '.join(ref.POSTING_TYPES.values())}", v))
+
     if schema.name == "coa" and "parent_account" in df.columns and key in df.columns:
         codes = set(df[key].dropna())
         for row, k, p in zip(df["_squid_row"], df[key], df["parent_account"]):

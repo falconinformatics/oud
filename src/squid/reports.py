@@ -33,7 +33,7 @@ def summary_frame(clean: Optional[CleanResult], conv=None) -> pd.DataFrame:
         t = clean.tables.get(e) if clean is not None else None
         c = conv.tables.get(e) if conv is not None else None
         m = (t.manifest if t else None) or (c.manifest if c else {}) or {}
-        label = (t.schema.label if t else c.schema.label)
+        label = t.checkpoint1.entity if t else c.checkpoint2.entity.rsplit(" -> ", 1)[0]
         ready = t.readiness if t else None
         rows.append({
             "entity": label,
@@ -68,13 +68,13 @@ def readiness_frame(clean: Optional[CleanResult], conv=None) -> pd.DataFrame:
     if clean is not None:
         for e, t in clean.tables.items():
             r = t.readiness
-            rows.append({"entity": t.schema.label, "ready": "YES" if r["ready"] else "NO",
+            rows.append({"entity": t.checkpoint1.entity, "ready": "YES" if r["ready"] else "NO",
                          "why not": "; ".join(r["reasons"]) or "-", "notes": "; ".join(r["notes"]) or "-"})
     if conv is not None:
         for e, c in conv.tables.items():
             blockers = [f"{ch.name}: {ch.detail}" for cp in (c.checkpoint2, c.checkpoint3) if cp for ch in cp.failures]
             warns = [f"{ch.name}: {ch.detail}" for cp in (c.checkpoint2, c.checkpoint3) if cp for ch in cp.warnings]
-            rows.append({"entity": f"{c.schema.label} -> {conv.target.label}",
+            rows.append({"entity": f"{c.checkpoint2.entity.rsplit(' -> ', 1)[0]} -> {conv.target.label}",
                          "ready": "YES" if not blockers and c.checkpoint3 is not None else ("NO" if blockers else "PENDING FINAL CHECK"),
                          "why not": "; ".join(blockers) or "-", "notes": "; ".join(warns + c.notes) or "-"})
     return pd.DataFrame(rows, columns=["entity", "ready", "why not", "notes"])
@@ -113,8 +113,9 @@ def write_excel_report(path: PathLike, clean: Optional[CleanResult] = None, conv
 
 def _header(clean, conv) -> pd.DataFrame:
     rows = [("Generated", datetime.now().strftime("%Y-%m-%d %H:%M")), ("Squid version", __version__)]
-    if clean is not None and clean.source is not None and clean.source.path is not None:
-        rows.append(("Source file", clean.source.path.name))
+    if clean is not None and clean.source is not None and clean.source.paths:
+        rows.append(("Source file" if len(clean.source.paths) == 1 else "Source files",
+                     ", ".join(p.name for p in clean.source.paths)))
     if conv is not None:
         rows.append(("Target ERP", conv.target.label))
         rows.append(("Migration status", "MIGRATED" if conv.migrated else "NOT MIGRATED"))

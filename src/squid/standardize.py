@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import pandas as pd
 
 from . import reference as ref
-from .schemas import EntitySchema
+from .schemas import EntitySchema, norm_header
 
 BLANKS = {"", "NAN", "NONE", "NULL", "N/A", "#N/A", "-", "--", "?", "NIL", "UNKNOWN", "TBD"}
 
@@ -230,17 +230,33 @@ def std_bool(value: Any) -> Any:
     return text
 
 
+def _account_key(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^A-Z ]", " ", text.upper())).strip()
+
+
+def account_detail(value: Any) -> Optional[str]:
+    """Finer account type behind a source value ('Receivable' -> 'asset_receivable'), if it names one exactly."""
+    text = _ws(value)
+    return ref.ACCOUNT_DETAIL_LOOKUP.get(_account_key(text)) if text else None
+
+
+def std_posting_type(value: Any) -> Optional[str]:
+    text = _ws(value)
+    return ref.POSTING_TYPES.get(norm_header(text), text) if text else None
+
+
 def std_account_type(value: Any) -> Optional[str]:
     text = _ws(value)
     if text is None:
         return None
-    key = re.sub(r"[^A-Z ]", " ", text.upper())
-    key = re.sub(r"\s+", " ", key).strip()
+    key = _account_key(text)
     for t in ref.ACCOUNT_TYPES:
         if key == t.upper():
             return t
     if key in ref.ACCOUNT_TYPE_SYNONYMS:
         return ref.ACCOUNT_TYPE_SYNONYMS[key]
+    if key in ref.ACCOUNT_DETAIL_LOOKUP:
+        return ref.ACCOUNT_DETAILS[ref.ACCOUNT_DETAIL_LOOKUP[key]][0]
     # The last word names the type ('Interest Income', 'Sales Tax Payable'), unless a word such as
     # 'prepaid' or 'accrued' moves it to the other statement. Anything else is left for a person.
     words = key.split(" ")
@@ -271,6 +287,7 @@ STANDARDIZERS: Dict[str, Callable[[Any], Any]] = {
 # fields where Dr/Cr is a sign; elsewhere 'Cr' may mean crore, so it is not interpreted
 FIELD_STANDARDIZERS: Dict[str, Callable[[Any], Any]] = {
     "opening_balance": parse_balance,
+    "posting_type": std_posting_type,
     "parent_account": std_id,       # must be written the same way as the account code it points to
 }
 

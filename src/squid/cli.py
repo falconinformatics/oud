@@ -2,6 +2,7 @@
 
     squid assess  legacy.xlsx
     squid clean   legacy.xlsx -o out/clean.xlsx [--home-country PK]
+    squid clean   customers.csv vendors.csv items.xlsx -o out/clean.xlsx
     squid convert out/clean.xlsx --target d365fo -o out/ [--value-map map.csv]
     squid run     legacy.xlsx --target odoo -o out/
     squid targets
@@ -40,9 +41,12 @@ def cmd_assess(a) -> int:
 
 
 def cmd_clean(a) -> int:
+    if len(a.input) > 1 and not a.output:
+        raise ValueError("several input files need an output file: add -o clean.xlsx")
     res = clean(a.input, _opts(a))
     print(res.summary())
-    out = Path(a.output or Path(a.input).with_name(Path(a.input).stem + "_clean.xlsx"))
+    first = Path(a.input[0])
+    out = Path(a.output or first.with_name(first.stem + "_clean.xlsx"))
     if not res.passed and not a.force:
         print("\nCheckpoint 1 failed: clean dataset not written (use --force to write it anyway).")
         return 2
@@ -92,7 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def common(sp):
-        sp.add_argument("input", help="Excel, CSV or SQLite file")
+        sp.add_argument("input", nargs="+", help="one or more Excel, CSV or SQLite files")
         sp.add_argument("--home-country", help="ISO-2 code used to classify DOMESTIC / FOREIGN parties")
         sp.add_argument("--fuzzy", type=float, default=0.88, help="name similarity for duplicate flags (0-1)")
         sp.add_argument("--min-score", type=float, default=80.0, help="readiness score threshold")
@@ -113,7 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     targets = [c for c, _ in list_targets()]
     sp = sub.add_parser("convert", help="Stage 2: convert a clean dataset for an ERP (Checkpoints 2 and 3)")
-    sp.add_argument("input", help="clean dataset produced by 'squid clean'")
+    sp.add_argument("input", nargs="+", help="clean dataset produced by 'squid clean' (several files if saved as CSV)")
     sp.add_argument("-t", "--target", required=True, help=f"one of {', '.join(targets)}")
     sp.add_argument("-o", "--output", required=True, help="output folder")
     sp.add_argument("--value-map", help="CSV/Excel cross-reference: entity,target_field,source_value,target_value")

@@ -11,8 +11,8 @@ import pandas as pd
 from .checkpoints import CheckpointError, CheckpointResult
 from .clean import CleanResult, _numeric_totals
 from .erp import ERPTarget, TargetEntity, get_target
-from .io import PathLike, SourceData, load
-from .reference import ISO_CURRENCIES
+from .io import PathLike, SourceData, load, table_key
+from .reference import ACCOUNT_DETAILS, ISO_CURRENCIES
 from .schemas import EntitySchema, detect_entity, get_schema
 from .standardize import STANDARDIZERS, is_blank, is_placeholder
 
@@ -101,7 +101,8 @@ def _clean_tables(source) -> Dict[str, tuple]:
         source = load(source)
     out = {}
     for name, df in source.tables.items():
-        entity = name if name in ("customer", "vendor", "item", "product", "coa") else detect_entity(df.columns, name)[0]
+        sheet = source.sheet(name)
+        entity = sheet if sheet in ("customer", "vendor", "item", "product", "coa") else detect_entity(df.columns, sheet)[0]
         if entity is None:
             continue
         schema = get_schema(entity)
@@ -117,8 +118,8 @@ def _clean_tables(source) -> Dict[str, tuple]:
                 df[f.name] = src.astype(object).mask(empty, None)
         if "_squid_row" not in df.columns:
             df["_squid_row"] = range(2, len(df) + 2)
-        manifest = source.manifest.get(name) or source.manifest.get(entity) or {}
-        out[entity if entity not in out else f"{entity}_{name}"] = (entity, df, manifest)
+        manifest = source.manifest_for(name, entity)
+        out[entity if entity not in out else table_key(entity, name, out)] = (entity, df, manifest)
     if not out:
         raise ValueError("No clean master data tables found in the file")
     return out
@@ -163,7 +164,7 @@ def _check_currency(cp: CheckpointResult, df: pd.DataFrame, target: ERPTarget, t
 def _check_accounts(cp: CheckpointResult, df: pd.DataFrame, tentity: TargetEntity) -> None:
     codes = set(df["account_code"])
     if "posting" in df.columns:
-        heads = df[df["posting"] == "Heading"]
+        heads = df[~df["posting"].map(is_blank) & (df["posting"] != "Posting")]
         if len(heads) and "opening_balance" in df.columns:
             bad = [k for k, b in zip(heads["account_code"], heads["opening_balance"]) if not is_blank(b) and b != 0]
             if bad:
@@ -172,6 +173,10 @@ def _check_accounts(cp: CheckpointResult, df: pd.DataFrame, tentity: TargetEntit
         if len(heads) and tentity.headings:
             cp.add("Heading accounts", False, f"{len(heads)} heading account(s) "
                    f"({', '.join(heads['account_code'].astype(str).head(5))}). {tentity.headings}", "warning")
+        totals = df[df["posting"].isin(["Total", "End-Total"])]
+        if len(totals) and tentity.totals:
+            cp.add("Total accounts", False, f"{len(totals)} total account(s) "
+                   f"({', '.join(totals['account_code'].astype(str).head(5))}). {tentity.totals}", "warning")
     if "parent_account" in df.columns and any(tf.source == "parent_account" for tf in tentity.fields):
         absent = sorted({str(p) for p in df["parent_account"] if not is_blank(p) and p not in codes})
         if absent:
@@ -227,6 +232,11 @@ def map_table(df: pd.DataFrame, schema: EntitySchema, target: ERPTarget, tentity
             col = tf.fn(df).reindex(df.index) if all(c in df.columns for c in tf.consumes) else pd.Series([None] * n, index=df.index)
         else:
             src = df[tf.source] if tf.source in df.columns else pd.Series([None] * n, index=df.index, dtype=object)
+            if tf.detail and tf.detail in df.columns:
+                # the finer type wins, unless it contradicts the basic one or the user mapped the basic one
+                src = pd.Series([d if (d in tf.values or d in table) and str(v) not in table
+                                 and ACCOUNT_DETAILS.get(d, (None,))[0] == v else v
+                                 for v, d in zip(src, df[tf.detail])], index=df.index, dtype=object)
             col = src.copy().astype(object)
             mask = ~src.map(is_blank)
             by_user = pd.Series(False, index=df.index)
@@ -330,6 +340,13 @@ def map_table(df: pd.DataFrame, schema: EntitySchema, target: ERPTarget, tentity
     return out, cp, notes
 
 
+def table_label(t: "ConvertedTable", tables: Dict[str, "ConvertedTable"]) -> str:
+    """'Customer', or 'Customer (source table)' when several tables hold customers."""
+    source = (t.manifest or {}).get("source_table")
+    several = sum(o.entity == t.entity for o in tables.values()) > 1
+    return f"{t.schema.label} ({source})" if several and source else t.schema.label
+
+
 def _check_shared_tables(tables: Dict[str, ConvertedTable]) -> None:
     """Records from different sheets must not use the same number in one ERP table: the last would win."""
     groups: Dict[str, List[str]] = {}
@@ -345,15 +362,15 @@ def _check_shared_tables(tables: Dict[str, ConvertedTable]) -> None:
         clash = sorted(k for k, who in owners.items() if len(who) > 1)
         for name in names:
             mine = [k for k in clash if name in owners[k]]
-            others = ", ".join(n for n in names if n != name)
+            others = ", ".join(table_label(tables[n], tables) for n in names if n != name)
             tables[name].checkpoint2.add(
                 "Numbers unique across sheets", not mine,
                 f"no number is also used in {others}, which loads into the same {table} table" if not mine else
                 f"{len(mine)} number(s) also used in {others}, which loads into the same {table} table: "
-                f"{', '.join(mine[:5])}; keep each number in one sheet")
+                f"{', '.join(mine[:5])}; keep each number in one table")
 
 
-def convert(source: Union[CleanResult, PathLike, SourceData], target: Union[str, ERPTarget],
+def convert(source: Union[CleanResult, PathLike, List[PathLike], SourceData], target: Union[str, ERPTarget],
             entities: Optional[List[str]] = None, value_maps: Optional[Dict[str, Dict[str, Dict]]] = None,
             truncate: bool = True, company_currency: Optional[str] = None) -> ConversionResult:
     """Convert a clean dataset into the chosen ERP's import format (Checkpoint 2).
@@ -376,6 +393,8 @@ def convert(source: Union[CleanResult, PathLike, SourceData], target: Union[str,
         mapped, cp2, notes = map_table(df, schema, tgt, tentity, (value_maps or {}).get(entity), truncate,
                                        company_currency)
         out[key] = ConvertedTable(entity, schema, tentity, df.reset_index(drop=True), mapped, cp2, manifest, notes)
+    for t in out.values():
+        t.checkpoint2.entity = f"{table_label(t, out)} -> {tgt.label} {t.target_entity.target_name}"
     _check_shared_tables(out)
     return ConversionResult(tgt, out, clean_result=source if isinstance(source, CleanResult) else None)
 
@@ -398,7 +417,7 @@ def finalize(conv: ConversionResult, force: bool = False) -> ConversionResult:
     if failed_cp2 and not force:
         raise CheckpointError(failed_cp2[0])
     for t in conv.tables.values():
-        cp = CheckpointResult(3, "Final check", f"{t.schema.label} -> {conv.target.label}")
+        cp = CheckpointResult(3, "Final check", f"{table_label(t, conv.tables)} -> {conv.target.label}")
         m = t.manifest or {}
         n_src, n_out = len(t.source), len(t.output)
         if m.get("raw_rows") is not None:
