@@ -8,12 +8,12 @@ from typing import Dict, List, Optional, Union
 
 import pandas as pd
 
-from .checkpoints import CheckpointError, CheckpointResult
+from .checkpoints import CheckpointError, CheckpointResult, held_labels
 from .clean import CleanResult, _numeric_totals
 from .erp import ERPTarget, TargetEntity, get_target
 from .io import PathLike, SourceData, load, table_key
 from .reference import ACCOUNT_DETAILS, ISO_CURRENCIES
-from .schemas import EntitySchema, detect_entity, get_schema
+from .schemas import SCHEMAS, EntitySchema, detect_entity, get_schema
 from .standardize import STANDARDIZERS, is_blank, is_placeholder
 
 TOLERANCE = 0.005
@@ -46,10 +46,33 @@ class ConversionResult:
     migrated_at: Optional[str] = None
     fingerprint: Optional[str] = None
     clean_result: Optional[CleanResult] = None
+    not_converted: Dict[str, CheckpointResult] = field(default_factory=dict)   # tables that failed Checkpoint 1
 
     @property
     def passed(self) -> bool:
-        return bool(self.tables) and all(t.checkpoint2.passed for t in self.tables.values())
+        """Every table passed. When only some did, see ``ready`` and ``held_back``."""
+        return bool(self.tables) and not self.not_converted and \
+            all(t.checkpoint2.passed for t in self.tables.values())
+
+    @property
+    def ready(self) -> Dict[str, ConvertedTable]:
+        """Tables that passed every checkpoint run so far. Only these are exported."""
+        return {k: t for k, t in self.tables.items()
+                if t.checkpoint2.passed and (t.checkpoint3 is None or t.checkpoint3.passed)}
+
+    @property
+    def held_back(self) -> Dict[str, CheckpointResult]:
+        """The checkpoint that stopped each table that cannot be loaded."""
+        out = dict(self.not_converted)
+        for k, t in self.tables.items():
+            if k not in self.ready:
+                out[k] = t.checkpoint2 if not t.checkpoint2.passed else t.checkpoint3
+        return out
+
+    @property
+    def partly_migrated(self) -> bool:
+        """Some tables passed the final check, but others were held back."""
+        return not self.migrated and any(t.checkpoint3 for t in self.ready.values())
 
     @property
     def final_passed(self) -> bool:
@@ -57,7 +80,7 @@ class ConversionResult:
 
     @property
     def checkpoints(self) -> List[CheckpointResult]:
-        out = []
+        out = list(self.not_converted.values())
         for t in self.tables.values():
             out.append(t.checkpoint2)
             if t.checkpoint3:
@@ -76,6 +99,12 @@ class ConversionResult:
                 lines.append(t.checkpoint3.summary())
         if self.migrated:
             lines.append(f"MIGRATED at {self.migrated_at} (fingerprint {self.fingerprint[:16]})")
+        elif self.partly_migrated:
+            lines.append(f"PARTLY MIGRATED at {self.migrated_at} (fingerprint {self.fingerprint[:16]})")
+        for cp in self.not_converted.values():
+            lines.append(cp.summary())
+        if self.held_back:
+            lines.append(f"HELD BACK: {', '.join(held_labels(self.held_back))}")
         return "\n".join(lines)
 
     def finish(self) -> "ConversionResult":
@@ -90,20 +119,36 @@ class ConversionResult:
 # Loading clean data back (Stage 2, step 1)
 # --------------------------------------------------------------------------
 
-def _clean_tables(source) -> Dict[str, tuple]:
-    """Return {name: (entity, frame, manifest)} from a CleanResult, a clean file, or SourceData."""
+def _failed_in_stage1(manifest: dict) -> CheckpointResult:
+    """Checkpoint 1 of a table that failed it before the clean file was saved."""
+    entity, source = manifest.get("entity"), manifest.get("source_table")
+    label = get_schema(entity).label if entity in SCHEMAS else str(entity or "Table")
+    cp = CheckpointResult(1, "Source check", f"{label} ({source})" if source else label)
+    for text in manifest.get("checkpoint1_failures") or ["Checkpoint 1: failed when the source was cleaned"]:
+        name, _, detail = str(text).partition(": ")
+        cp.add(name, False, detail)
+    return cp
+
+
+def _clean_tables(source) -> tuple:
+    """Split a CleanResult, a clean file, or SourceData into the tables to convert and those that failed Stage 1.
+
+    Returns ({name: (entity, frame, manifest)}, {name: (entity, Checkpoint 1)}).
+    """
     if isinstance(source, CleanResult):
-        failed = [t.checkpoint1 for t in source.tables.values() if not t.passed]
-        if failed:
-            raise CheckpointError(failed[0])
-        return {e: (t.entity, t.clean.copy(), t.manifest) for e, t in source.tables.items()}
+        return ({e: (t.entity, t.clean.copy(), t.manifest) for e, t in source.tables.items() if t.passed},
+                {e: (t.entity, t.checkpoint1) for e, t in source.tables.items() if not t.passed})
     if not isinstance(source, SourceData):
         source = load(source)
-    out = {}
+    out, held = {}, {}
     for name, df in source.tables.items():
         sheet = source.sheet(name)
         entity = sheet if sheet in ("customer", "vendor", "item", "product", "coa") else detect_entity(df.columns, sheet)[0]
         if entity is None:
+            continue
+        manifest = source.manifest_for(name, entity)
+        if manifest.get("checkpoint1_passed") is False:
+            held[name] = (entity, _failed_in_stage1({"entity": entity, **manifest}))
             continue
         schema = get_schema(entity)
         df = df.copy()
@@ -118,11 +163,12 @@ def _clean_tables(source) -> Dict[str, tuple]:
                 df[f.name] = src.astype(object).mask(empty, None)
         if "_squid_row" not in df.columns:
             df["_squid_row"] = range(2, len(df) + 2)
-        manifest = source.manifest_for(name, entity)
         out[entity if entity not in out else table_key(entity, name, out)] = (entity, df, manifest)
-    if not out:
+    for name, manifest in source.left_out.items():
+        held[name] = (manifest.get("entity"), _failed_in_stage1(manifest))
+    if not out and not held:
         raise ValueError("No clean master data tables found in the file")
-    return out
+    return out, held
 
 
 # --------------------------------------------------------------------------
@@ -378,12 +424,18 @@ def convert(source: Union[CleanResult, PathLike, List[PathLike], SourceData], ta
     ``value_maps`` holds optional cross-reference tables per entity and target
     column, e.g. ``{"item": {"ITCL": {"ELECTRONICS": "ELEC"}}}``.
     ``company_currency`` is the currency of the company that receives the data, e.g. ``"PKR"``.
+
+    A table that failed Checkpoint 1 is left out and listed in ``not_converted``; the others are converted.
+    If every table failed, CheckpointError is raised.
     """
     company_currency = (company_currency or "").strip().upper() or None
     if company_currency and company_currency not in ISO_CURRENCIES:
         raise ValueError(f"Company currency {company_currency!r} is not a 3-letter currency code such as PKR")
     tgt = target if isinstance(target, ERPTarget) else get_target(target)
-    tables = _clean_tables(source)
+    tables, failed = _clean_tables(source)
+    held = {k: cp for k, (entity, cp) in failed.items() if not entities or entity in entities}
+    if held and not any(not entities or entity in entities for entity, _, _ in tables.values()):
+        raise CheckpointError(next(iter(held.values())))
     out: Dict[str, ConvertedTable] = {}
     for key, (entity, df, manifest) in tables.items():
         if entities and entity not in entities:
@@ -396,7 +448,8 @@ def convert(source: Union[CleanResult, PathLike, List[PathLike], SourceData], ta
     for t in out.values():
         t.checkpoint2.entity = f"{table_label(t, out)} -> {tgt.label} {t.target_entity.target_name}"
     _check_shared_tables(out)
-    return ConversionResult(tgt, out, clean_result=source if isinstance(source, CleanResult) else None)
+    return ConversionResult(tgt, out, clean_result=source if isinstance(source, CleanResult) else None,
+                            not_converted=held)
 
 
 # --------------------------------------------------------------------------
@@ -405,18 +458,24 @@ def convert(source: Union[CleanResult, PathLike, List[PathLike], SourceData], ta
 
 def _fingerprint(conv: ConversionResult) -> str:
     h = hashlib.sha256()
-    for key in sorted(conv.tables):
+    for key in sorted(conv.ready or conv.tables):
         h.update(key.encode())
         h.update(conv.tables[key].output.to_csv(index=False).encode("utf-8"))
     return h.hexdigest()
 
 
 def finalize(conv: ConversionResult, force: bool = False) -> ConversionResult:
-    """Run Checkpoint 3 and mark the master data as migrated if everything reconciles."""
+    """Run Checkpoint 3 and mark the master data as migrated if everything reconciles.
+
+    Tables that failed Checkpoint 2 are held back while the others finish; the result is then
+    ``partly_migrated``, not ``migrated``. If none passed, CheckpointError is raised.
+    """
     failed_cp2 = [t.checkpoint2 for t in conv.tables.values() if not t.checkpoint2.passed]
-    if failed_cp2 and not force:
+    if failed_cp2 and len(failed_cp2) == len(conv.tables) and not force:
         raise CheckpointError(failed_cp2[0])
     for t in conv.tables.values():
+        if not t.checkpoint2.passed and not force:
+            continue
         cp = CheckpointResult(3, "Final check", f"{table_label(t, conv.tables)} -> {conv.target.label}")
         m = t.manifest or {}
         n_src, n_out = len(t.source), len(t.output)
@@ -471,7 +530,7 @@ def finalize(conv: ConversionResult, force: bool = False) -> ConversionResult:
                "checkpoints 1 and 2 passed; dataset closed for migration" if complete
                else "an earlier checkpoint did not pass")
         t.checkpoint3 = cp
-    conv.migrated = all(t.checkpoint3.passed for t in conv.tables.values())
+    conv.migrated = not conv.held_back
     conv.migrated_at = datetime.now().isoformat(timespec="seconds")
     conv.fingerprint = _fingerprint(conv)
     return conv

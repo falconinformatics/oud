@@ -32,6 +32,7 @@ class SourceData:
     manifest: Dict[str, dict] = field(default_factory=dict)
     paths: List[Path] = field(default_factory=list)          # every input file; ``path`` is set for a single one
     sheets: Dict[str, str] = field(default_factory=dict)     # {table: its own name}, when the file name was added
+    left_out: Dict[str, dict] = field(default_factory=dict)  # Stage 1 records of failed tables that were not saved
 
     def sheet(self, name: str) -> str:
         """The table's name inside its file, which hints at what it holds."""
@@ -123,7 +124,9 @@ def load(path: Union[PathLike, Sequence[PathLike]], sheets: Optional[Iterable[st
     tables = {k: v for k, v in tables.items() if len(v.columns)}
     if not tables:
         raise SourceError(f"{path.name} contains no readable tables")
-    return SourceData(path, tables, manifest, [path])
+    here = {_slug(t) for t in tables}
+    left_out = {k: v for k, v in manifest.items() if v.get("checkpoint1_passed") is False and _slug(k) not in here}
+    return SourceData(path, tables, manifest, [path], left_out=left_out)
 
 
 def _load_many(paths: Sequence[PathLike], sheets: Optional[Iterable[str]]) -> SourceData:
@@ -148,6 +151,11 @@ def _load_many(paths: Sequence[PathLike], sheets: Optional[Iterable[str]]) -> So
             record = src.manifest_for(sheet, sheet)
             if record:
                 out.manifest[name] = record
+        # CSV files of one folder share a manifest: name each failed table once, unless its file is loaded too
+        place = p.parent if p.suffix.lower() in CSV_EXT else p
+        for k, record in src.left_out.items():
+            if place == p or not any(f.parent == place and _slug(f.stem) == _slug(k) for f in files):
+                out.left_out[f"{place}|{k}"] = record
     return out
 
 

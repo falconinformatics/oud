@@ -1,9 +1,9 @@
-"""Validation checkpoints. Nothing moves to the next stage until the current checkpoint passes."""
+"""Validation checkpoints. No table moves to the next stage until it passes the current checkpoint."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
-from typing import List
+from typing import Dict, List
 
 
 @dataclass
@@ -55,6 +55,11 @@ class CheckpointResult:
 
     def __str__(self) -> str:
         return self.summary()
+
+
+def held_labels(held: Dict[str, CheckpointResult]) -> List[str]:
+    """'Customer (checkpoint 1)' for every table that was held back."""
+    return [f"{cp.entity.split(' -> ')[0]} (checkpoint {cp.number})" for cp in held.values()]
 
 
 class CheckpointError(Exception):

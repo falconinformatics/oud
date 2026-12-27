@@ -8,7 +8,7 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 from . import __version__
-from .checkpoints import CheckpointResult
+from .checkpoints import CheckpointResult, held_labels
 from .clean import CleanResult
 from .io import PathLike, style_sheet
 
@@ -18,7 +18,7 @@ def _all_checkpoints(clean: Optional[CleanResult], conv) -> List[CheckpointResul
     if clean is not None:
         cps += clean.checkpoints
     if conv is not None:
-        cps += conv.checkpoints
+        cps += [cp for cp in conv.checkpoints if clean is None or cp.number > 1]    # else listed above
     return cps
 
 
@@ -50,8 +50,12 @@ def summary_frame(clean: Optional[CleanResult], conv=None) -> pd.DataFrame:
             "checkpoint 1": _status(t.checkpoint1 if t else None, m.get("checkpoint1_passed")),
             "checkpoint 2": _status(c.checkpoint2 if c else None),
             "checkpoint 3": _status(c.checkpoint3 if c else None),
+            "in ERP files": ("YES" if e in conv.ready else "NO") if conv is not None else None,
             "ready to load": ("YES" if ready["ready"] else "NO") if ready else None,
         })
+    if clean is None and conv is not None:
+        rows += [{"entity": cp.entity, "checkpoint 1": "FAILED", "checkpoint 2": "-", "checkpoint 3": "-",
+                  "in ERP files": "NO"} for cp in conv.not_converted.values()]
     return pd.DataFrame(rows)
 
 
@@ -71,6 +75,10 @@ def readiness_frame(clean: Optional[CleanResult], conv=None) -> pd.DataFrame:
             rows.append({"entity": t.checkpoint1.entity, "ready": "YES" if r["ready"] else "NO",
                          "why not": "; ".join(r["reasons"]) or "-", "notes": "; ".join(r["notes"]) or "-"})
     if conv is not None:
+        if clean is None:
+            rows += [{"entity": cp.entity, "ready": "NO", "notes": "-",
+                      "why not": "; ".join(f"{ch.name}: {ch.detail}" for ch in cp.failures)}
+                     for cp in conv.not_converted.values()]
         for e, c in conv.tables.items():
             blockers = [f"{ch.name}: {ch.detail}" for cp in (c.checkpoint2, c.checkpoint3) if cp for ch in cp.failures]
             warns = [f"{ch.name}: {ch.detail}" for cp in (c.checkpoint2, c.checkpoint3) if cp for ch in cp.warnings]
@@ -118,7 +126,10 @@ def _header(clean, conv) -> pd.DataFrame:
                      ", ".join(p.name for p in clean.source.paths)))
     if conv is not None:
         rows.append(("Target ERP", conv.target.label))
-        rows.append(("Migration status", "MIGRATED" if conv.migrated else "NOT MIGRATED"))
+        rows.append(("Migration status", "MIGRATED" if conv.migrated else
+                     "PARTLY MIGRATED" if conv.partly_migrated else "NOT MIGRATED"))
+        if conv.held_back:
+            rows.append(("Tables held back, not in the ERP files", ", ".join(held_labels(conv.held_back))))
         if conv.fingerprint:
             rows.append(("Output fingerprint (SHA-256)", conv.fingerprint))
     return pd.DataFrame(rows, columns=["item", "value"])

@@ -11,14 +11,22 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
+from .checkpoints import CheckpointError
 from .io import PathLike, style_sheet, write_tables
 from .reports import write_excel_report, write_pdf_report
 
 
+def tables_to_load(conv) -> Dict[str, object]:
+    """The tables that may be written for the ERP. A table that failed a checkpoint never is."""
+    if not conv.ready and conv.held_back:
+        raise CheckpointError(next(iter(conv.held_back.values())))
+    return conv.ready
+
+
 def _sheet_names(conv) -> Dict[str, str]:
     names, used = {}, set()
-    counts = pd.Series([t.target_entity.target_name for t in conv.tables.values()]).value_counts()
-    for e, t in conv.tables.items():
+    counts = pd.Series([t.target_entity.target_name for t in tables_to_load(conv).values()]).value_counts()
+    for e, t in tables_to_load(conv).items():
         base = t.target_entity.target_name
         name = f"{base} ({t.entity})" if counts[base] > 1 else base
         name = re.sub(r"[\[\]:*?/\\]", "-", name)[:31]
@@ -32,7 +40,7 @@ def _sheet_names(conv) -> Dict[str, str]:
 def csv_names(conv) -> Dict[str, str]:
     """A distinct CSV file name per table, also when two sheets hold the same entity."""
     names, used = {}, set()
-    for e, t in conv.tables.items():
+    for e, t in tables_to_load(conv).items():
         base = f"{conv.target.code}_{t.target_entity.file_stem or e}"
         name = base
         if name.lower() in used:
@@ -65,7 +73,7 @@ def write_erp_excel(conv, path: PathLike) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     names = _sheet_names(conv)
     with pd.ExcelWriter(path, engine="openpyxl") as xw:
-        for e, t in conv.tables.items():
+        for e, t in tables_to_load(conv).items():
             t.output.to_excel(xw, sheet_name=names[e], index=False)
         for ws in xw.book.worksheets:
             style_sheet(ws)
@@ -75,6 +83,8 @@ def write_erp_excel(conv, path: PathLike) -> Path:
 def export_all(conv, folder: PathLike, clean=None, bundle: bool = True, archive: str = "auto",
                csv: bool = True) -> Dict[str, object]:
     """Write every downloadable file into ``folder``.
+
+    Tables that failed a checkpoint are left out of the data files and listed in the reports.
 
     archive: "auto" (RAR if WinRAR is installed, otherwise ZIP), "rar", "zip" or "none".
     Returns a dict describing what was written.
@@ -91,12 +101,12 @@ def export_all(conv, folder: PathLike, clean=None, bundle: bool = True, archive:
     csv_files = []
     if csv:
         names = csv_names(conv)
-        for e, t in conv.tables.items():
+        for e, t in tables_to_load(conv).items():
             p = folder / names[e]
             t.output.to_csv(p, index=False, encoding="utf-8-sig")
             csv_files.append(p)
         files += csv_files
-    clean_tables = {e: t.source for e, t in conv.tables.items()}
+    clean_tables = {e: t.source for e, t in tables_to_load(conv).items()}
     files += write_tables(clean_tables, folder / f"clean_dataset_{stamp}.xlsx", "xlsx")
     pdf = write_pdf_report(folder / f"validation_report_{stamp}.pdf", clean, conv)
     rep_xlsx = write_excel_report(folder / f"validation_report_{stamp}.xlsx", clean, conv)

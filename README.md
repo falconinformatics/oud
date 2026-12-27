@@ -20,7 +20,7 @@ pip install -e .[dev]
 | 2 Convert | load clean data → pick ERP → map | **2 Conversion check**: every record mapped, codes/units/lengths valid for the ERP, nothing dropped or invented |
 | | finish → download | **3 Final check**: row counts reconcile back to the source, totals match, dataset marked MIGRATED with a SHA-256 fingerprint |
 
-Nothing moves to the next stage until the current checkpoint passes.
+No table moves to the next stage until it passes the current checkpoint. A table that fails is held back on its own: the others carry on, and the result is marked PARTLY MIGRATED. Held-back tables are named in the app, on the command line and in the reports, and are never written to the ERP files. In Python, they are in `conv.held_back`.
 
 ## Library
 
@@ -47,6 +47,8 @@ squid convert out/clean.xlsx -t infor -o out/infor --value-map samples/infor_val
 squid run    samples/legacy_master_data.xlsx -t odoo -o out/odoo
 squid app    # desktop app
 ```
+
+Exit codes: `0` everything done, `1` error, `2` or `3` every table failed a checkpoint, `4` done but some tables were held back.
 
 ## Desktop app
 

@@ -77,6 +77,16 @@ class CleanResult:
         return bool(self.tables) and all(t.passed for t in self.tables.values())
 
     @property
+    def held_back(self) -> Dict[str, CheckpointResult]:
+        """Tables that failed Checkpoint 1. They stay behind; the others can still be converted."""
+        return {e: t.checkpoint1 for e, t in self.tables.items() if not t.passed}
+
+    @property
+    def usable(self) -> bool:
+        """At least one table can go on to Stage 2."""
+        return any(t.passed for t in self.tables.values())
+
+    @property
     def checkpoints(self) -> List[CheckpointResult]:
         return [t.checkpoint1 for t in self.tables.values()]
 
@@ -100,11 +110,17 @@ class CleanResult:
             lines.append(f"Skipped table {name!r}: {why}")
         return "\n".join(lines)
 
-    def save(self, path: PathLike, fmt: Optional[str] = None, include_audit: bool = True) -> list:
-        """Write the clean dataset (xlsx / csv / db). Audit sheets go alongside when include_audit."""
+    def save(self, path: PathLike, fmt: Optional[str] = None, include_audit: bool = True,
+             only_passed: bool = False) -> list:
+        """Write the clean dataset (xlsx / csv / db). Audit sheets go alongside when include_audit.
+
+        ``only_passed`` leaves out tables that failed Checkpoint 1. The manifest still names them, so
+        Stage 2 reports them as held back.
+        """
         tables: Dict[str, pd.DataFrame] = {}
         for e, t in self.tables.items():
-            tables[e] = t.output_frame()
+            if t.passed or not only_passed:
+                tables[e] = t.output_frame()
         if include_audit:
             rej = [t.rejected.assign(entity=e) for e, t in self.tables.items() if len(t.rejected)]
             if rej:
@@ -328,6 +344,7 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
         "totals": totals["clean"], "source_totals": totals["source"], "rejected_totals": totals["rejected"],
         "duplicate_totals": totals["duplicates"], "score_before": score_before["overall"],
         "score_after": score_after["overall"], "checkpoint1_passed": cp1.passed,
+        "checkpoint1_failures": [f"{c.name}: {c.detail}" for c in cp1.failures],
     }
     readiness = readiness_for(cp1, score_after, len(clean), len(rejected), len(dups), opt.min_ready_score)
     return CleanTable(entity, source_name, schema, mapping, unmapped, raw_canon, clean, rejected, issues,

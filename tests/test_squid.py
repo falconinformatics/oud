@@ -131,8 +131,8 @@ def test_full_pipeline_passes(cleaned, target):
 def test_checkpoint2_blocks_until_value_map(cleaned):
     conv = squid.convert(cleaned, "infor")
     assert not conv.passed
-    with pytest.raises(squid.CheckpointError):
-        squid.finalize(conv)
+    squid.finalize(conv)
+    assert "customer" in conv.held_back and not conv.migrated and conv["customer"].checkpoint3 is None
     maps = squid.load_value_maps(SAMPLES / "infor_value_map.csv")
     conv = squid.finalize(squid.convert(cleaned, "infor", value_maps=maps))
     assert conv.migrated

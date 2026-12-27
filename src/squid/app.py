@@ -12,10 +12,11 @@ from tkinter import filedialog, messagebox, ttk
 import pandas as pd
 
 from . import __version__, theme as th
+from .checkpoints import held_labels
 from .clean import CleanOptions, clean
 from .convert import convert, finalize, load_value_maps, table_label
 from .erp import list_targets
-from .export import csv_names, export_all, write_erp_excel
+from .export import csv_names, export_all, tables_to_load, write_erp_excel
 from .reports import write_excel_report, write_pdf_report
 
 PREVIEW_ROWS = 500
@@ -550,13 +551,14 @@ class SquidApp(tk.Tk):
         self.summary.set_rows(min(max(len(rows), 2), 6))
         self.clean_empty.grid_remove()
         self.clean_body.grid(row=2, column=0, sticky="nsew")
-        ok = res.passed
-        self.set_checkpoint(1, ok)
-        state = "normal" if ok else "disabled"
+        held = res.held_back
+        self.set_checkpoint(1, res.passed, self._partly(res.tables, held))
+        state = "normal" if res.usable else "disabled"
         self.btn_save_clean.configure(state=state)
         self.btn_to_stage2.configure(state=state)
         if res.tables:
-            self.status.set("Cleaning finished." if ok
+            self.status.set("Cleaning finished." if res.passed else
+                            f"Held back: {', '.join(held_labels(held))}. You can continue with the rest." if res.usable
                             else "Checkpoint 1 failed. Fix the source data and clean again.")
             self.summary_tree.selection_set(next((e for e, t in res.tables.items() if not t.passed),
                                                  next(iter(res.tables))))
@@ -567,6 +569,11 @@ class SquidApp(tk.Tk):
             self.preview_caption.configure(text="")
             self.checks_caption.configure(text="")
             self.clean_report.show([("No table was recognised", self._skipped(res))])
+
+    @staticmethod
+    def _partly(tables, held) -> str:
+        """'2 of 5 held back' when only some tables failed; otherwise the badge's usual text."""
+        return f"{len(held)} of {len(tables)} held back" if 0 < len(held) < len(tables) else ""
 
     @staticmethod
     def _skipped(res):
@@ -626,8 +633,13 @@ class SquidApp(tk.Tk):
         def saved(files):
             self.clean_path = files[0]
             self.status.set(f"Saved {_count(len(files), 'file')} to {Path(files[0]).parent}")
-            messagebox.showinfo("Squid", "Clean dataset saved:\n" + "\n".join(str(f) for f in files))
-        self.run_bg("Saving", lambda: res.save(p, fmt), saved)
+            messagebox.showinfo("Squid", "Clean dataset saved:\n" + "\n".join(str(f) for f in files)
+                                + self._not_included(res.held_back))
+        self.run_bg("Saving", lambda: res.save(p, fmt, only_passed=True), saved)
+
+    @staticmethod
+    def _not_included(held) -> str:
+        return f"\n\nHeld back, not included:\n{chr(10).join(held_labels(held))}" if held else ""
 
     def to_stage2(self):
         if self.busy:
@@ -681,8 +693,12 @@ class SquidApp(tk.Tk):
         body.columnconfigure(0, weight=1)
         body.rowconfigure(1, weight=1)
         self.entity = tk.StringVar()
-        self.entity_bar = ttk.Frame(body)
-        self.entity_bar.grid(row=0, sticky="w", pady=(0, px(10)))
+        bar = ttk.Frame(body)
+        bar.grid(row=0, sticky="w", pady=(0, px(10)))
+        self.held_label = ttk.Label(bar, style="Subtitle.TLabel", foreground=th.BAD, wraplength=px(1000))
+        self.held_label.grid(row=0, sticky="w", pady=(0, px(6)))
+        self.entity_bar = ttk.Frame(bar)
+        self.entity_bar.grid(row=1, sticky="w")
 
         panes = self.convert_panes = ttk.PanedWindow(body, orient="horizontal")
         panes.grid(row=1, sticky="nsew")
@@ -806,10 +822,11 @@ class SquidApp(tk.Tk):
 
     def after_convert(self, conv):
         self.conversion = conv
-        ok = conv.passed
-        self.set_checkpoint(2, ok)
+        failed = {k: t for k, t in conv.tables.items() if not t.checkpoint2.passed}
+        self.set_checkpoint(2, not failed, self._partly(conv.tables, failed))
         self.set_checkpoint(3, None)
-        self.btn_finish.configure(state="normal" if ok else "disabled")
+        self._show_held(conv)
+        self.btn_finish.configure(state="normal" if conv.ready else "disabled")
         self._enable_downloads(False)
         for w in self.entity_bar.winfo_children():
             w.destroy()
@@ -818,9 +835,8 @@ class SquidApp(tk.Tk):
             ttk.Radiobutton(self.entity_bar, text=f"{mark}  {_shorten(table_label(t, conv.tables), 36)}", value=key, variable=self.entity,
                             style="Tab.TRadiobutton", command=self.show_windows, cursor="hand2"
                             ).grid(row=i // 5, column=i % 5, sticky="w", padx=(0, self.px(6)), pady=(0, self.px(4)))
-        failed = [k for k, t in conv.tables.items() if not t.checkpoint2.passed]
         if failed:
-            self.entity.set(failed[0])
+            self.entity.set(next(iter(failed)))
         elif self.entity.get() not in conv.tables:
             self.entity.set(next(iter(conv.tables), ""))
         self.convert_empty.grid_remove()
@@ -830,8 +846,16 @@ class SquidApp(tk.Tk):
             self.update_idletasks()
             self.convert_panes.sashpos(0, (self.convert_panes.winfo_width() - self.px(12)) // 2)
             self.panes_set = True
-        self.status.set(f"Converted for {conv.target.label}. Review, then finish." if ok else
+        self.status.set(f"Converted for {conv.target.label}. Review, then finish." if conv.passed else
+                        f"{len(conv.ready)} of {len(conv.tables) + len(conv.not_converted)} tables can be finished. "
+                        "The others are held back." if conv.ready else
                         "Checkpoint 2 failed. Load a value map or correct the clean dataset.")
+
+    def _show_held(self, conv):
+        """Name the tables that will not reach the ERP, above the tabs, for as long as it is true."""
+        held = conv.held_back
+        self.held_label.configure(text=f"Held back, not in the ERP files: {', '.join(held_labels(held))}")
+        self.held_label.grid() if held else self.held_label.grid_remove()
 
     def show_windows(self):
         conv = self.conversion
@@ -854,10 +878,10 @@ class SquidApp(tk.Tk):
         if t.notes:
             blocks.append(("Notes", [(None, "", n) for n in t.notes]))
         self.convert_report.show(blocks)
-        if conv.migrated:
+        if t.checkpoint3 and t.checkpoint3.passed:
             text = f"Migrated {conv.migrated_at.replace('T', ' ')}, fingerprint {conv.fingerprint[:16]}"
         elif not t.checkpoint2.passed:
-            text = "To fix this, load a value map or correct the clean dataset"
+            text = "Held back. To fix this, load a value map or correct the clean dataset"
         else:
             text = f"{t.schema.label} to {conv.target.label}"
         self.convert_caption.configure(text=text, foreground="" if t.checkpoint2.passed else th.BAD)
@@ -867,15 +891,21 @@ class SquidApp(tk.Tk):
         self.run_bg("Running the final check", lambda: finalize(conv), self.after_finish)
 
     def after_finish(self, conv):
-        ok = conv.migrated
-        self.set_checkpoint(3, ok, "Passed, migrated" if ok else "")
-        failed = [k for k, t in conv.tables.items() if not t.checkpoint3.passed]
+        ok = bool(conv.ready)
+        failed = [k for k, t in conv.tables.items() if t.checkpoint3 and not t.checkpoint3.passed]
+        self.set_checkpoint(3, not failed, "Passed, migrated" if conv.migrated else
+                            f"{len(conv.ready)} of {len(conv.tables) + len(conv.not_converted)} migrated" if ok else "")
+        self._show_held(conv)
         if failed:
             self.entity.set(failed[0])
+        elif conv.ready and self.entity.get() not in conv.ready:
+            self.entity.set(next(iter(conv.ready)))
         self.show_windows()
         self._enable_downloads(ok)
         self.btn_finish.configure(state="disabled" if ok else "normal")
-        self.status.set("Master data marked as migrated. Download your files." if ok
+        self.status.set("Master data marked as migrated. Download your files." if conv.migrated else
+                        f"{len(conv.ready)} of {len(conv.tables) + len(conv.not_converted)} tables migrated. "
+                        "Download them; the others are held back." if ok
                         else "Checkpoint 3 failed: totals or counts do not reconcile.")
 
     # downloads
@@ -902,7 +932,8 @@ class SquidApp(tk.Tk):
 
             def saved(res):
                 self.status.set(f"Saved {len(res['files'])} files to {d}")
-                messagebox.showinfo("Squid", f"Saved {len(res['files'])} files and archive:\n{res['archive']}")
+                messagebox.showinfo("Squid", f"Saved {len(res['files'])} files and archive:\n{res['archive']}"
+                                    + self._not_included(conv.held_back))
             self.run_bg("Saving", lambda: export_all(conv, d, clean=cleaned), saved)
 
     def dl_erp_excel(self):
@@ -928,7 +959,7 @@ class SquidApp(tk.Tk):
         if d:
             def work():
                 names = csv_names(conv)
-                for e, t in conv.tables.items():
+                for e, t in tables_to_load(conv).items():
                     t.output.to_csv(d / names[e], index=False, encoding="utf-8-sig")
             self._download(work, f"CSV files to {d}")
 

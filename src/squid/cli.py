@@ -6,6 +6,8 @@
     squid convert out/clean.xlsx --target d365fo -o out/ [--value-map map.csv]
     squid run     legacy.xlsx --target odoo -o out/
     squid targets
+
+Exit codes: 0 done, 1 error, 2 or 3 every table failed a checkpoint, 4 done but some tables were held back.
 """
 from __future__ import annotations
 
@@ -14,7 +16,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .checkpoints import CheckpointError
+from .checkpoints import CheckpointError, held_labels
 from .clean import CleanOptions, clean
 from .convert import convert, finalize, load_value_maps
 from .erp import list_targets
@@ -23,6 +25,17 @@ from .io import SourceError
 
 def _opts(a) -> CleanOptions:
     return CleanOptions(home_country=a.home_country, fuzzy_threshold=a.fuzzy, min_ready_score=a.min_score)
+
+
+HELD_BACK = 4
+
+
+def _report_held(held) -> int:
+    """Name the tables that were left out, last, where they are seen. Returns the exit code."""
+    if not held:
+        return 0
+    print(f"\nHELD BACK, not in the files: {', '.join(held_labels(held))}. Fix them and run again.")
+    return HELD_BACK
 
 
 def cmd_assess(a) -> int:
@@ -47,47 +60,44 @@ def cmd_clean(a) -> int:
     print(res.summary())
     first = Path(a.input[0])
     out = Path(a.output or first.with_name(first.stem + "_clean.xlsx"))
-    if not res.passed and not a.force:
+    if not res.usable and not a.force:
         print("\nCheckpoint 1 failed: clean dataset not written (use --force to write it anyway).")
         return 2
-    files = res.save(out, a.format)
+    files = res.save(out, a.format, only_passed=not a.force)
     print("\nWrote:", *[str(f) for f in files], sep="\n  ")
-    return 0
+    return 0 if a.force else _report_held(res.held_back)
 
 
 def cmd_convert(a) -> int:
     maps = load_value_maps(a.value_map) if a.value_map else None
-    conv = convert(a.input, a.target, value_maps=maps, company_currency=a.company_currency)
-    if not conv.passed:
+    return _finish(convert(a.input, a.target, value_maps=maps, company_currency=a.company_currency), a)
+
+
+def _finish(conv, a) -> int:
+    """Final check and export of the tables that passed."""
+    if not conv.ready:
         print(conv.summary())
         print("\nCheckpoint 2 failed: nothing exported. Fix the clean dataset or supply --value-map.")
         return 2
     finalize(conv)
     print(conv.summary())
+    if not conv.ready:
+        print("\nCheckpoint 3 failed: nothing exported.")
+        return 3
     files = conv.export(a.output, archive=a.archive)
     print("\nWrote:", *[str(f) for f in files["files"]], f"archive: {files['archive']}", sep="\n  ")
-    return 0 if conv.migrated else 3
+    return _report_held(conv.held_back)
 
 
 def cmd_run(a) -> int:
     res = clean(a.input, _opts(a))
     print(res.summary())
-    if not res.passed:
+    if not res.usable:
         print("\nCheckpoint 1 failed: stopping before conversion.")
         return 2
-    out = Path(a.output)
-    res.save(out / "clean_dataset.xlsx")
+    res.save(Path(a.output) / "clean_dataset.xlsx", only_passed=True)
     maps = load_value_maps(a.value_map) if a.value_map else None
-    conv = convert(res, a.target, value_maps=maps, company_currency=a.company_currency)
-    if not conv.passed:
-        print(conv.summary())
-        print("\nCheckpoint 2 failed: nothing exported.")
-        return 2
-    finalize(conv)
-    print(conv.summary())
-    files = conv.export(out, archive=a.archive)
-    print("\nWrote:", *[str(f) for f in files["files"]], f"archive: {files['archive']}", sep="\n  ")
-    return 0 if conv.migrated else 3
+    return _finish(convert(res, a.target, value_maps=maps, company_currency=a.company_currency), a)
 
 
 def build_parser() -> argparse.ArgumentParser:
