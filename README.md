@@ -58,7 +58,7 @@ Run `squid-app` (or `python -m squid app`).
   - Dynamics 365 F&O (data entities)
   - Business Central (configuration packages)
   - Infor M3 (MI programs)
-  - Odoo (CSV import)
+  - Odoo 18 and later (CSV import)
 
   To add an ERP, describe its entities with `TargetEntity`/`TargetField` and call `register_target()`. See `src/squid/erp/targets.py`.
 
@@ -75,9 +75,18 @@ Cleaning rules:
 
 **Value maps.** Use these when legacy codes do not fit the target, such as Infor's 3-character payment terms. Supply a cross-reference file with the columns `entity,target_field,source_value,target_value`. Examples are in `samples/`.
 
+- Weights are converted to kilograms. A weight without a unit is taken as kilograms, with a warning.
+- A "Blocked" or "Inactive" column is read as the opposite of active. Unclear values (`$`, `¥`, a country written `NA`) are held back.
+
+## Company settings
+
+- **Company currency** (`--company-currency PKR`, or the field in the app): Business Central needs the currency left blank for records in the company's own currency. Credit limits are read in the company currency; Squid lists the ones that belong to foreign-currency records but doesn't convert them.
+- **Value map:** a CSV with `entity,target_field,source_value,target_value`. The target value is written exactly as given, and `*` as source value covers every other value. It works for all code fields, including countries and units.
+- **Setup codes:** Business Central posting groups exist only in your company, so Squid leaves them blank and warns until the value map supplies them, for example `customer,Gen. Bus. Posting Group,*,DOMESTIC`.
+
 ## Known limits (v0.1)
 
-- Target field names and lengths follow each ERP's standard import route. Check them against your ERP version and company setup. The constants are configuration defaults: posting groups, item model group, `SiteWH`.
+- Target field names and lengths follow each ERP's standard import route. Check them against your ERP version and company setup. The constants are configuration defaults: item model groups, `SiteWH`. Infor M3 field lengths are not confirmed against Infor documentation.
 - D365 F&O needs ISO-3 country codes. Squid maps about 100 countries, and an unmapped country fails Checkpoint 2.
 - RAR archives need WinRAR's `rar.exe`. Without it, Squid writes ZIP.
 - The rule set does not yet follow the migration article. Once it is available, the cleaning and mapping rules should be aligned with it.

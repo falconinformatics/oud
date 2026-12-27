@@ -15,7 +15,7 @@ import pandas as pd
 from . import reference as ref
 from .schemas import EntitySchema
 
-BLANKS = {"", "NAN", "NONE", "NULL", "N/A", "NA", "#N/A", "-", "--", "?", "NIL", "UNKNOWN", "TBD"}
+BLANKS = {"", "NAN", "NONE", "NULL", "N/A", "#N/A", "-", "--", "?", "NIL", "UNKNOWN", "TBD"}
 
 
 def is_blank(value: Any) -> bool:
@@ -31,8 +31,13 @@ def is_blank(value: Any) -> bool:
         return False
 
 
+def is_placeholder(value: Any) -> bool:
+    """Blank in source data. 'NA' counts here only: in clean data it is the code for Namibia."""
+    return is_blank(value) or (isinstance(value, str) and value.strip().upper() == "NA")
+
+
 def _ws(value: Any) -> Optional[str]:
-    if is_blank(value):
+    if is_placeholder(value):
         return None
     text = str(value).replace("\u00a0", " ")
     text = re.sub(r"\s+", " ", text).strip()
@@ -94,14 +99,18 @@ def std_phone(value: Any) -> Optional[str]:
     return ("+" if plus else "") + digits
 
 
+NAMIBIA_OR_BLANK = "NA?"
+
+
 def std_country(value: Any) -> Optional[str]:
+    if isinstance(value, str) and value.strip().upper() == "NA":
+        return NAMIBIA_OR_BLANK      # Namibia, or 'not available': a person has to say which
     text = _ws(value)
     if text is None:
         return None
-    key = text.upper().replace("_", " ")
-    if key in ref.ISO_COUNTRIES:
-        return key
-    return ref.COUNTRY_SYNONYMS.get(key, ref.COUNTRY_SYNONYMS.get(key.replace(".", ""), text.upper()))
+    if text.upper() in ref.ISO_COUNTRIES:
+        return text.upper()
+    return ref.COUNTRY_LOOKUP.get(ref.country_key(text), text.upper())
 
 
 def std_currency(value: Any) -> Optional[str]:
@@ -177,7 +186,7 @@ def parse_number(value: Any) -> Any:
     Text that is not clearly one amount ('500 Cr', '2 lakh', '5 kg') is returned unchanged,
     so validation holds it back instead of loading a wrong figure.
     """
-    if is_blank(value):
+    if is_placeholder(value):
         return None
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return float(value)
@@ -260,7 +269,10 @@ STANDARDIZERS: Dict[str, Callable[[Any], Any]] = {
     "item_type": std_item_type,
 }
 # fields where Dr/Cr is a sign; elsewhere 'Cr' may mean crore, so it is not interpreted
-FIELD_STANDARDIZERS: Dict[str, Callable[[Any], Any]] = {"opening_balance": parse_balance}
+FIELD_STANDARDIZERS: Dict[str, Callable[[Any], Any]] = {
+    "opening_balance": parse_balance,
+    "parent_account": std_id,       # must be written the same way as the account code it points to
+}
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -294,3 +306,33 @@ def standardize_frame(df: pd.DataFrame, schema: EntitySchema) -> Tuple[pd.DataFr
                 changes.append({"_squid_row": row, "field": f.name,
                                 "before": None if is_blank(b) else b, "after": a, "step": "standardize"})
     return out, pd.DataFrame(changes, columns=["_squid_row", "field", "before", "after", "step"])
+
+
+def read_blocked(value: Any) -> Any:
+    """Turn a 'Blocked' value into an active flag: blank and 'No' are active, 'Yes' is not."""
+    if is_placeholder(value):
+        return True
+    if isinstance(value, bool):
+        return not value
+    key = _ws(value).upper()
+    if key in ref.BLOCKED_YES:
+        return False
+    return True if key in ref.BLOCKED_NO else _ws(value)   # 'Ship' or 'Payment' blocks need a person
+
+
+def weights_to_kg(df: pd.DataFrame) -> Tuple[pd.DataFrame, List[dict]]:
+    """Convert weights given in another unit to kilograms."""
+    log: List[dict] = []
+    if not {"weight", "weight_uom"} <= set(df.columns):
+        return df, log
+    df = df.copy()
+    for idx, w, u in zip(df.index, df["weight"], df["weight_uom"]):
+        factor = ref.KG_PER_UNIT.get(u) if isinstance(u, str) else None
+        if factor is None or u == "KG" or not isinstance(w, float):
+            continue
+        kg = round(w * factor, 9)
+        df.at[idx, "weight"], df.at[idx, "weight_uom"] = kg, "KG"
+        for f, before, after in (("weight", w, kg), ("weight_uom", u, "KG")):
+            log.append({"_squid_row": df.at[idx, "_squid_row"], "field": f, "before": before, "after": after,
+                        "step": "standardize: weight converted to kilograms"})
+    return df, log

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import defaultdict
 from difflib import SequenceMatcher
 from typing import Dict, List, Optional, Tuple
@@ -25,11 +26,24 @@ STRONG_ATTRIBUTES = {
 
 
 def name_key(text) -> str:
-    """Normalise a name for comparison: lower-case, no punctuation, no legal-form noise."""
+    """Normalise a name for comparison: lower-case, no accents or punctuation, no legal-form noise."""
     if is_blank(text):
         return ""
-    words = re.sub(r"[^a-z0-9 ]", " ", str(text).lower()).split()
+    text = "".join(c for c in unicodedata.normalize("NFKD", str(text).lower()) if not unicodedata.combining(c))
+    words = re.sub(r"[\W_]", " ", text).split()
     return " ".join(w for w in words if w not in NAME_NOISE_WORDS)
+
+
+def id_key(value) -> str:
+    """Compare tax IDs and barcodes without spaces, dashes or dots."""
+    return "" if is_blank(value) else re.sub(r"[\W_]", "", str(value).upper())
+
+
+def _similarity(matcher: SequenceMatcher, threshold: float) -> float:
+    """ratio(), skipped when a cheap upper bound already rules the pair out."""
+    if matcher.real_quick_ratio() < threshold or matcher.quick_ratio() < threshold:
+        return 0.0
+    return matcher.ratio()
 
 
 def find_duplicates(df: pd.DataFrame, schema: EntitySchema, threshold: float = 0.88) -> pd.DataFrame:
@@ -63,7 +77,7 @@ def find_duplicates(df: pd.DataFrame, schema: EntitySchema, threshold: float = 0
         groups = defaultdict(list)
         for r, v in zip(rows, df[attr]):
             if not is_blank(v):
-                groups[str(v).lower()].append(r)
+                groups[str(v).lower() if attr == "email" else id_key(v) or str(v)].append(r)
         for v, members in groups.items():
             for i in range(len(members)):
                 for j in range(i + 1, len(members)):
@@ -80,16 +94,21 @@ def find_duplicates(df: pd.DataFrame, schema: EntitySchema, threshold: float = 0
             if n:
                 blocks[n[0]].append(idx)
         for members in blocks.values():
-            for i in range(len(members)):
-                a = members[i]
-                for j in range(i + 1, len(members)):
-                    b = members[j]
+            for j in range(1, len(members)):
+                b = members[j]
+                matcher = SequenceMatcher(None, "", names[b])   # reuses its index of names[b]
+                for i in range(j):
+                    a = members[i]
                     if extra and extras[a] != extras[b] and not (is_blank(extras[a]) or is_blank(extras[b])):
                         continue
                     na, nb = names[a], names[b]
                     if abs(len(na) - len(nb)) > max(len(na), len(nb)) * 0.4:
                         continue
-                    score = 1.0 if na == nb else SequenceMatcher(None, na, nb).ratio()
+                    if na == nb:
+                        score = 1.0
+                    else:
+                        matcher.set_seq1(na)
+                        score = _similarity(matcher, threshold)
                     if score >= threshold:
                         add(rows[a], rows[b], "name", score, f"similar {name_field}")
 
@@ -99,24 +118,20 @@ def find_duplicates(df: pd.DataFrame, schema: EntitySchema, threshold: float = 0
 
 def merge_conflict(a, b, schema: EntitySchema, threshold: float = 0.88) -> Optional[str]:
     """Why two records with the same key must not be merged, or None if they are the same thing."""
-    def code(row, f):
-        v = row.get(f)
-        return "" if is_blank(v) else re.sub(r"[^A-Z0-9]", "", str(v).upper())
-
     if schema.name == "coa":   # merging would drop one of the balances
         if all(isinstance(r.get("opening_balance"), float) and r.get("opening_balance") for r in (a, b)):
             return "both records carry an opening balance"
     same_identity = False
     for f in ("tax_id", "barcode"):
-        if code(a, f) and code(b, f):
-            if code(a, f) != code(b, f):
+        if id_key(a.get(f)) and id_key(b.get(f)):
+            if id_key(a[f]) != id_key(b[f]):
                 return f"different {f}: {a[f]} / {b[f]}"
             same_identity = True
     na, nb = a.get(schema.name_field), b.get(schema.name_field)
     if same_identity or is_blank(na) or is_blank(nb):
         return None
     ka, kb = name_key(na), name_key(nb)
-    if not ka or not kb:   # names in a non-Latin script have no comparison key
+    if not ka or not kb:   # a name made only of words such as "Trading Company"
         ka, kb = str(na).casefold(), str(nb).casefold()
     if ka == kb:
         return None

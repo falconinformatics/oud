@@ -21,12 +21,12 @@ from .io import SourceData, SourceError, load  # noqa: E402
 from .schemas import SCHEMAS, detect_entity, get_schema  # noqa: E402
 
 
-def run(source, target, out_dir, **clean_options):
+def run(source, target, out_dir, company_currency=None, value_maps=None, **clean_options):
     """Both stages in one call: clean, convert, finalize and export. Returns (clean, conversion, files)."""
     cleaned = clean(source, **clean_options)
     if not cleaned.passed:
         raise CheckpointError(next(t.checkpoint1 for t in cleaned.tables.values() if not t.passed))
-    conv = finalize(convert(cleaned, target))
+    conv = finalize(convert(cleaned, target, company_currency=company_currency, value_maps=value_maps))
     files = conv.export(out_dir)
     return cleaned, conv, files
 

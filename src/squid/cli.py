@@ -53,7 +53,7 @@ def cmd_clean(a) -> int:
 
 def cmd_convert(a) -> int:
     maps = load_value_maps(a.value_map) if a.value_map else None
-    conv = convert(a.input, a.target, value_maps=maps)
+    conv = convert(a.input, a.target, value_maps=maps, company_currency=a.company_currency)
     if not conv.passed:
         print(conv.summary())
         print("\nCheckpoint 2 failed: nothing exported. Fix the clean dataset or supply --value-map.")
@@ -74,7 +74,7 @@ def cmd_run(a) -> int:
     out = Path(a.output)
     res.save(out / "clean_dataset.xlsx")
     maps = load_value_maps(a.value_map) if a.value_map else None
-    conv = convert(res, a.target, value_maps=maps)
+    conv = convert(res, a.target, value_maps=maps, company_currency=a.company_currency)
     if not conv.passed:
         print(conv.summary())
         print("\nCheckpoint 2 failed: nothing exported.")
@@ -108,6 +108,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--force", action="store_true", help="write output even if Checkpoint 1 fails")
     sp.set_defaults(fn=cmd_clean)
 
+    def currency(sp):
+        sp.add_argument("--company-currency", help="currency of the company receiving the data, e.g. PKR")
+
     targets = [c for c, _ in list_targets()]
     sp = sub.add_parser("convert", help="Stage 2: convert a clean dataset for an ERP (Checkpoints 2 and 3)")
     sp.add_argument("input", help="clean dataset produced by 'squid clean'")
@@ -115,6 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("-o", "--output", required=True, help="output folder")
     sp.add_argument("--value-map", help="CSV/Excel cross-reference: entity,target_field,source_value,target_value")
     sp.add_argument("--archive", choices=["auto", "rar", "zip", "none"], default="auto")
+    currency(sp)
     sp.set_defaults(fn=cmd_convert)
 
     sp = sub.add_parser("run", help="both stages end to end")
@@ -123,6 +127,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("-o", "--output", required=True, help="output folder")
     sp.add_argument("--value-map", help="CSV/Excel cross-reference file")
     sp.add_argument("--archive", choices=["auto", "rar", "zip", "none"], default="auto")
+    currency(sp)
     sp.set_defaults(fn=cmd_run)
 
     sp = sub.add_parser("targets", help="list supported ERPs")

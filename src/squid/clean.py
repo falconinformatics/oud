@@ -11,9 +11,9 @@ from .checkpoints import CheckpointResult
 from .classification import classify
 from .duplicates import find_duplicates, merge_key_duplicates
 from .io import PathLike, SourceData, load, write_tables
-from .schemas import EntitySchema, detect_entity, get_schema
+from .schemas import BLOCKED_HEADERS, EntitySchema, detect_entity, get_schema, norm_header
 from .scoring import dataset_score, profile, record_scores
-from .standardize import is_blank, standardize_frame
+from .standardize import is_blank, read_blocked, standardize_frame, weights_to_kg
 from .validation import completeness, validate
 
 # Mandatory fields Squid can derive when the source has no such column.
@@ -194,8 +194,17 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
 
     # --- standardise -------------------------------------------------------
     std, changes = standardize_frame(df, schema)
-    source_std = std
     logs: List[dict] = []
+    blocked = next((c for c, f in mapping.items() if f == "status" and norm_header(c) in BLOCKED_HEADERS), None)
+    if blocked is not None:
+        std["status"] = raw_canon["status"].map(read_blocked).astype(object)
+        changes = changes[changes["field"] != "status"]
+        logs.extend({"_squid_row": r, "field": "status", "before": b, "after": a,
+                     "step": f"standardize: '{blocked}' column read as the opposite of active"}
+                    for r, b, a in zip(std["_squid_row"], raw_canon["status"], std["status"]))
+    std, wlog = weights_to_kg(std)
+    logs.extend(wlog)
+    source_std = std
 
     # --- exact duplicates ----------------------------------------------------
     canon_cols = [c for c in schema.field_names if c in std.columns]
@@ -233,8 +242,14 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
 
     # --- classify -------------------------------------------------------------
     if not missing:
+        type_field = {"item": "item_type", "product": "product_type"}.get(entity)
         std, clog = classify(std, schema, opt.home_country, opt.category_rules, opt.coa_digit_rules)
         logs.extend(clog)
+        guessed = [c["after"] for c in clog if c["field"] == type_field]
+        if guessed:
+            cp1.add("Item types filled in", False,
+                    f"{len(guessed)} blank type(s) set from the unit or name ({guessed.count('Inventory')} Inventory, "
+                    f"{guessed.count('Service')} Service); check them, most ERPs lock the type after posting", "warning")
 
     # --- validate & split -----------------------------------------------------
     issues = validate(std, schema)
@@ -280,6 +295,17 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
         uniq = not clean[schema.key].duplicated().any()
         cp1.add("Keys unique in clean data", uniq, "every key appears once" if uniq else "duplicate keys remain")
         _check_totals(cp1, schema, source_std, clean, totals)
+    if "weight" in clean.columns:
+        units = clean["weight_uom"] if "weight_uom" in clean.columns else [None] * len(clean)
+        unknown = sum(1 for w, u in zip(clean["weight"], units) if not is_blank(w) and is_blank(u))
+        if unknown:
+            cp1.add("Weight units known", False, f"{unknown} weight(s) have no unit and are taken as kilograms", "warning")
+    if entity == "coa" and "parent_account" in clean.columns and len(rejected):
+        held = set(rejected["account_code"].dropna())
+        orphans = [k for k, p in zip(clean["account_code"], clean["parent_account"]) if p in held]
+        if orphans:
+            cp1.add("Parent accounts available", False,
+                    f"{len(orphans)} account(s) sit under a parent that was held back: {', '.join(orphans[:5])}", "warning")
     cp1.add("Clean dataset not empty", len(clean) > 0, f"{len(clean)} clean records")
     if len(rejected):
         cp1.add("Records held back", False, f"{len(rejected)} records need fixing at source (see Rejected)", "warning")

@@ -31,6 +31,11 @@ KINDS = (
 )
 
 
+# Columns where "yes" means the record is not active; they fill ``status`` the other way round.
+BLOCKED_HEADERS = {"blocked", "isblocked", "inactive", "isinactive", "onhold", "hold", "discontinued", "obsolete",
+                   "deprecated", "issuspended", "suspended", "sperr", "loevm", "lvorm"}
+
+
 def norm_header(text: str) -> str:
     """Normalise a column header for alias matching."""
     return re.sub(r"[^a-z0-9]", "", str(text).lower())
@@ -113,6 +118,10 @@ class EntitySchema:
                     mapping[c] = f.name
                     used.add(f.name)
                     break
+        if "status" in self.field_names and "status" not in used:
+            blocked = next((c for c, n in normed.items() if c not in mapping and n in BLOCKED_HEADERS), None)
+            if blocked is not None:
+                mapping[blocked] = "status"
         return mapping
 
 
@@ -264,7 +273,7 @@ COA = EntitySchema(
         FieldSpec("currency", "currency", aliases=("currency_code", "curr", "currency_id")),
         FieldSpec("opening_balance", "number", expected=True, aliases=(
             "balance", "opening", "ob", "beginning_balance", "open_balance", "amount", "balance_lcy")),
-        FieldSpec("status", "bool", aliases=("active", "is_active", "isactive", "enabled", "blocked_inverse")),
+        FieldSpec("status", "bool", aliases=("active", "is_active", "isactive", "enabled")),
     ),
     ("coa", "chart", "account", "gl", "ledger"),
 )

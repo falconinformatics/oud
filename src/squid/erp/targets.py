@@ -13,6 +13,7 @@ import re
 import pandas as pd
 
 from ..reference import ISO2_TO_ISO3, UOM_CANONICAL
+from ..standardize import is_blank
 from .base import ERPTarget, TargetEntity, TargetField as F, register_target
 
 BAL = {"Asset": "Balance Sheet", "Liability": "Balance Sheet", "Equity": "Balance Sheet",
@@ -31,6 +32,20 @@ def _ext_id(prefix: str, key: str):
     def fn(df: pd.DataFrame) -> pd.Series:
         return df[key].map(one)
     return fn
+
+
+def _indentation(df: pd.DataFrame) -> pd.Series:
+    """Depth of each account below its top parent."""
+    parents = {k: p for k, p in zip(df["account_code"], df["parent_account"]) if not is_blank(p)}
+    known = set(df["account_code"])
+
+    def depth(code) -> int:
+        seen = set()
+        while parents.get(code) in known and code not in seen:
+            seen.add(code)
+            code = parents[code]
+        return len(seen)
+    return df["account_code"].map(depth)
 
 
 def _iso3(v):
@@ -53,12 +68,12 @@ def _d365_party(entity: str, target_name: str, key_col: str, name_col: str, grou
           note="ISO-3 country/region ID"),
         F("ADDRESSSTREET", "address", "text", max_length=250),
         F("ADDRESSCITY", "city", "text", max_length=60),
-        F("ADDRESSSTATEID", "state", "text", max_length=10),
+        F("ADDRESSSTATEID", "state", "code", max_length=10, note="state/province ID, not its name"),
         F("ADDRESSZIPCODE", "postal_code", "code", max_length=10),
-        F(phone_col, "phone", "text", max_length=255),
-        F(email_col, "email", "text", max_length=255),
+        F(phone_col, "phone", "code", max_length=255),
+        F(email_col, "email", "code", max_length=255),
         F(terms_col, "payment_terms", "code", max_length=10),
-        F("CREDITLIMIT", "credit_limit", "number"),
+        F("CREDITLIMIT", "credit_limit", "number", company_currency="amount"),
         F("TAXEXEMPTNUMBER", "tax_id", "code", max_length=20),
         F("ONHOLDSTATUS", "status", "enum", values={True: "No", False: "All"}),
     ], file_stem=target_name.replace(" ", ""))
@@ -88,12 +103,14 @@ D365 = register_target(ERPTarget(
             F("PURCHASEUNITSYMBOL", "uom", "uom", True, 10),
             F("SALESUNITSYMBOL", "uom", "uom", True, 10),
             F("ITEMGROUPID", "category", "code", max_length=10),
-            F("ITEMMODELGROUPID", kind="const", default="FIFO", note="set to the company's item model group"),
+            F("ITEMMODELGROUPID", "item_type", "enum",
+              values={"Inventory": "FIFO", "Service": "SERVICE", "NonInventory": "NON-STOCK"},
+              note="use your own item model groups; services and non-stock items need one that is not stocked"),
             F("STORAGEDIMENSIONGROUPNAME", kind="const", default="SiteWH"),
             F("TRACKINGDIMENSIONGROUPNAME", kind="const", default="None"),
             F("PURCHASEPRICE", "cost", "number"),
             F("SALESPRICE", "price", "number"),
-            F("NETPRODUCTWEIGHT", "weight", "number"),
+            F("NETPRODUCTWEIGHT", "weight", "number", consumes=("weight_uom",), note="kilograms"),
         ], file_stem="ReleasedProductsV2"),
         "product": TargetEntity("product", "Products V2", "PRODUCTNUMBER", [
             F("PRODUCTNUMBER", "product_id", "key", True, 20),
@@ -105,7 +122,7 @@ D365 = register_target(ERPTarget(
             F("PRODUCTSUBTYPE", kind="const", default="Product"),
             F("RETAILPRODUCTCATEGORYNAME", "category", "code", max_length=30),
             F("INVENTORYUNITSYMBOL", "base_uom", "uom", True, 10),
-            F("NETPRODUCTWEIGHT", "weight", "number"),
+            F("NETPRODUCTWEIGHT", "weight", "number", consumes=("weight_uom",), note="kilograms"),
         ], file_stem="ProductsV2"),
         "coa": TargetEntity("coa", "Main accounts", "MAINACCOUNTID", [
             F("MAINACCOUNTID", "account_code", "key", True, 20),
@@ -139,13 +156,16 @@ def _bc_party(entity: str, table: str, group_label: str) -> TargetEntity:
         F("County", "state", "text", max_length=30),
         F("Post Code", "postal_code", "code", max_length=20),
         F("Country/Region Code", "country", "code", True, 10),
-        F("Phone No.", "phone", "text", max_length=30),
-        F("E-Mail", "email", "text", max_length=80),
-        F("Currency Code", "currency", "code", True, 10),
+        F("Phone No.", "phone", "code", max_length=30),
+        F("E-Mail", "email", "code", max_length=80),
+        F("Currency Code", "currency", "code", max_length=10, company_currency="blank",
+          note="blank means the company's own currency (LCY)"),
         F("Payment Terms Code", "payment_terms", "code", max_length=10),
-        F("Credit Limit (LCY)", "credit_limit", "number"),
+        F("Credit Limit (LCY)", "credit_limit", "number", company_currency="amount"),
         F(group_label, f"{entity}_group", "code", True, 20),
-        F("VAT Registration No.", "tax_id", "text", max_length=20),
+        F("Gen. Bus. Posting Group", f"{entity}_group", "setup", max_length=20),
+        F("VAT Bus. Posting Group", f"{entity}_group", "setup", max_length=20),
+        F("VAT Registration No.", "tax_id", "code", max_length=20),
         F("Blocked", "status", "enum", values={True: "", False: "All"}),
     ], file_stem=table.replace(" ", ""))
 
@@ -165,10 +185,13 @@ BC = register_target(ERPTarget(
             F("Type", "item_type", "enum", True, values=BC_TYPES),
             F("Base Unit of Measure", "uom", "uom", True, 10),
             F("Item Category Code", "category", "code", max_length=20),
+            F("Gen. Prod. Posting Group", "category", "setup", max_length=20),
+            F("VAT Prod. Posting Group", "category", "setup", max_length=20),
+            F("Inventory Posting Group", "item_type", "setup", max_length=20, only_for=("Inventory",)),
             F("Unit Cost", "cost", "number"),
             F("Unit Price", "price", "number"),
             F("GTIN", "barcode", "code", max_length=14),
-            F("Net Weight", "weight", "number"),
+            F("Net Weight", "weight", "number", consumes=("weight_uom",), note="kilograms"),
             F("Blocked", "status", "enum", values={True: "No", False: "Yes"}),
         ], file_stem="Item"),
         "product": TargetEntity("product", "Item", "No.", [
@@ -178,7 +201,10 @@ BC = register_target(ERPTarget(
             F("Type", "product_type", "enum", True, values=BC_TYPES),
             F("Base Unit of Measure", "base_uom", "uom", True, 10),
             F("Item Category Code", "category", "code", max_length=20),
-            F("Net Weight", "weight", "number"),
+            F("Gen. Prod. Posting Group", "category", "setup", max_length=20),
+            F("VAT Prod. Posting Group", "category", "setup", max_length=20),
+            F("Inventory Posting Group", "product_type", "setup", max_length=20, only_for=("Inventory",)),
+            F("Net Weight", "weight", "number", consumes=("weight_uom",), note="kilograms"),
             F("Blocked", "status", "enum", values={True: "No", False: "Yes"}),
         ], file_stem="Item_Products", note="Business Central has no separate product master; products load as items."),
         "coa": TargetEntity("coa", "G-L Account", "No.", [
@@ -189,8 +215,8 @@ BC = register_target(ERPTarget(
             F("Account Category", "account_type", "enum", True,
               values={"Asset": "Assets", "Liability": "Liabilities", "Equity": "Equity",
                       "Revenue": "Income", "Expense": "Expense"}),
-            F("Totaling", "parent_account", "code", max_length=250,
-              note="parent kept for building Begin-/End-Total rows"),
+            F("Indentation", kind="computed", fn=_indentation, consumes=("account_code", "parent_account"),
+              note="shows the hierarchy; Business Central has no parent account field"),
             F("Opening Balance", "opening_balance", "number", note="post through a general journal"),
             F("Blocked", "status", "enum", values={True: "No", False: "Yes"}),
         ], file_stem="GLAccount"),
@@ -215,14 +241,14 @@ def _infor_party(entity: str, prog: str, key: str, name: str, group: str) -> Tar
         F(name, "name", "text", True, 36),
         F("CUA1", "address", "text", max_length=36),
         F("TOWN", "city", "text", max_length=20),
-        F("ECAR", "state", "text", max_length=10),
+        F("ECAR", "state", "code", max_length=10),
         F("PONO", "postal_code", "code", max_length=10),
         F("CSCD", "country", "code", True, 3),
-        F("PHNO", "phone", "text", max_length=16),
-        F("MAIL", "email", "text", max_length=60),
+        F("PHNO", "phone", "code", max_length=16),
+        F("MAIL", "email", "code", max_length=60),
         F("CUCD", "currency", "code", True, 3),
         F("TEPY", "payment_terms", "code", max_length=3),
-        F("CRL1", "credit_limit", "number"),
+        F("CRL1", "credit_limit", "number", note="check which currency your M3 company holds credit limits in"),
         F(group, f"{entity}_group", "code", max_length=10),
         F("VRNO", "tax_id", "code", max_length=16),
         F("STAT", "status", "enum", values={True: "20", False: "90"}),
@@ -244,7 +270,7 @@ INFOR = register_target(ERPTarget(
             F("UCOS", "cost", "number"),
             F("SAPR", "price", "number"),
             F("EANC", "barcode", "code", max_length=20),
-            F("NEWE", "weight", "number"),
+            F("NEWE", "weight", "number", consumes=("weight_uom",), note="kilograms"),
             F("STAT", "status", "enum", values={True: "20", False: "90"}),
         ], file_stem="MMS001", table="MMS001"),
         "product": TargetEntity("product", "MMS001 Product", "ITNO", [
@@ -254,8 +280,8 @@ INFOR = register_target(ERPTarget(
             F("UNMS", "base_uom", "uom", True, 3),
             F("ITTY", "product_type", "enum", True, values=INFOR_TYPES),
             F("ITCL", "category", "code", max_length=10),
-            F("BUAR", "brand", "text", max_length=10),
-            F("NEWE", "weight", "number"),
+            F("BUAR", "brand", "code", max_length=10),
+            F("NEWE", "weight", "number", consumes=("weight_uom",), note="kilograms"),
             F("STAT", "status", "enum", values={True: "20", False: "90"}),
         ], file_stem="MMS001_Products", table="MMS001"),
         "coa": TargetEntity("coa", "CRS630 Accounting identity", "AITM", [
@@ -284,7 +310,8 @@ ODOO_UOM = {"EA": "Units", "DZ": "Dozens", "KG": "kg", "G": "g", "T": "t", "LB":
             "IN": "in", "FT": "ft", "YD": "yd", "M2": "m²", "M3": "m³", "HR": "Hours", "DAY": "Days"}
 ODOO_CUSTOM = ("BOX", "PACK", "SET", "PAIR", "ROLL", "CTN", "BAG", "BTL", "CAN", "MG")
 ODOO_UOM.update({u: UOM_CANONICAL[u] for u in ODOO_CUSTOM})
-ODOO_TYPES = {"Inventory": "product", "Service": "service", "NonInventory": "consu"}
+ODOO_TYPES = {"Inventory": "consu", "Service": "service", "NonInventory": "consu"}
+ODOO_STORABLE = {"Inventory": True, "Service": False, "NonInventory": False}
 
 
 def _odoo_party(entity: str) -> TargetEntity:
@@ -301,11 +328,11 @@ def _odoo_party(entity: str) -> TargetEntity:
         F("state_id", "state", "text", max_length=128),
         F("zip", "postal_code", "code", max_length=24),
         F("country_id", "country", "code", True, 2),
-        F("phone", "phone", "text", max_length=64),
-        F("email", "email", "text", max_length=240),
+        F("phone", "phone", "code", max_length=64),
+        F("email", "email", "code", max_length=240),
         F("vat", "tax_id", "code", max_length=32),
         F("property_payment_term_id", "payment_terms", "code", max_length=64),
-        F("credit_limit", "credit_limit", "number"),
+        F("credit_limit", "credit_limit", "number", company_currency="amount"),
         F("category_id", f"{entity}_group", "code", max_length=64, note="partner tag"),
         F("x_squid_currency", "currency", "code", True, 3,
           note="Odoo partners carry no currency; use to assign pricelists / payable accounts"),
@@ -332,14 +359,14 @@ ODOO = register_target(ERPTarget(
             F("id", kind="computed", fn=_ext_id("item", "item_id"), consumes=("item_id",), unique=True),
             F("default_code", "item_id", "key", True, 64),
             F("name", "description", "text", True, 256),
-            F("detailed_type", "item_type", "enum", True, values=ODOO_TYPES),
-            F("uom_id", "uom", "uom", True),
-            F("uom_po_id", "uom", "uom", True),
+            F("type", "item_type", "enum", True, values=ODOO_TYPES),
+            F("is_storable", "item_type", "enum", True, values=ODOO_STORABLE, note="needs the Inventory app"),
+            F("uom_id", "uom", "uom", True, note="also becomes the purchase unit"),
             F("categ_id", "category", "text", transform=lambda c: f"All / {c}", note="product category path"),
             F("standard_price", "cost", "number"),
             F("list_price", "price", "number"),
             F("barcode", "barcode", "code", max_length=64),
-            F("weight", "weight", "number"),
+            F("weight", "weight", "number", consumes=("weight_uom",), note="kilograms"),
             F("active", "status", "enum", values={True: True, False: False}),
         ], file_stem="product_template_items"),
         "product": TargetEntity("product", "product.template", "default_code", [
@@ -347,12 +374,12 @@ ODOO = register_target(ERPTarget(
             F("default_code", "product_id", "key", True, 64),
             F("name", "name", "text", True, 256),
             F("description_sale", "description", "text"),
-            F("detailed_type", "product_type", "enum", True, values=ODOO_TYPES),
-            F("uom_id", "base_uom", "uom", True),
-            F("uom_po_id", "base_uom", "uom", True),
+            F("type", "product_type", "enum", True, values=ODOO_TYPES),
+            F("is_storable", "product_type", "enum", True, values=ODOO_STORABLE, note="needs the Inventory app"),
+            F("uom_id", "base_uom", "uom", True, note="also becomes the purchase unit"),
             F("categ_id", "category", "text", transform=lambda c: f"All / {c}"),
             F("x_brand", "brand", "text", note="custom field; create it or use product attributes"),
-            F("weight", "weight", "number"),
+            F("weight", "weight", "number", consumes=("weight_uom",), note="kilograms"),
             F("active", "status", "enum", values={True: True, False: False}),
         ], file_stem="product_template_products"),
         "coa": TargetEntity("coa", "account.account", "code", [
@@ -363,15 +390,17 @@ ODOO = register_target(ERPTarget(
                       "Revenue": "income", "Expense": "expense"},
               note="refine to asset_receivable, asset_fixed, liability_payable... after import"),
             F("currency_id", "currency", "code", max_length=3),
-            F("group_id", "parent_account", "code", note="account group code"),
             F("opening_debit", kind="computed", fn=_opening(1), consumes=("opening_balance",),
               reconcile=("opening_balance", 1)),
             F("opening_credit", kind="computed", fn=_opening(-1), consumes=("opening_balance",),
               reconcile=("opening_balance", -1)),
-            F("deprecated", "status", "enum", values={True: False, False: True}),
-        ], file_stem="account_account"),
+            F("active", "status", "enum", values={True: True, False: False}, note="Odoo 19 and later"),
+            F("deprecated", "status", "enum", values={True: False, False: True},
+              note="Odoo 18; ignore this column in later versions"),
+        ], file_stem="account_account",
+            headings="Odoo has no heading accounts: delete these rows and create account groups by code prefix"),
     },
     ODOO_UOM,
     custom_uoms=ODOO_CUSTOM,
-    note="Import from each model's list view (Favorites > Import records).",
+    note="For Odoo 18 and later. Import from each model's list view (Favorites > Import records).",
 ))

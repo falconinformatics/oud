@@ -1,16 +1,75 @@
 """Reference data used by standardisation and validation (ISO codes, units, synonyms)."""
 from __future__ import annotations
 
-ISO_COUNTRIES = set("""
-AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS
-BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE
-EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM
-HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC
-LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA
-NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW
-SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO
-TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW
-""".split())
+import re
+import unicodedata
+
+# ISO 3166: alpha-2, alpha-3 and names (alternatives after "/"). "Congo" alone is left out: two countries use it.
+_COUNTRY_TABLE = """
+AD AND Andorra; AE ARE United Arab Emirates; AF AFG Afghanistan; AG ATG Antigua & Barbuda; AI AIA Anguilla;
+AL ALB Albania; AM ARM Armenia; AO AGO Angola; AQ ATA Antarctica; AR ARG Argentina; AS ASM American Samoa;
+AT AUT Austria; AU AUS Australia; AW ABW Aruba; AX ALA Åland Islands; AZ AZE Azerbaijan;
+BA BIH Bosnia & Herzegovina; BB BRB Barbados; BD BGD Bangladesh; BE BEL Belgium; BF BFA Burkina Faso;
+BG BGR Bulgaria; BH BHR Bahrain; BI BDI Burundi; BJ BEN Benin; BL BLM St. Barthélemy; BM BMU Bermuda;
+BN BRN Brunei/Brunei Darussalam; BO BOL Bolivia; BQ BES Bonaire, Sint Eustatius and Saba; BR BRA Brazil;
+BS BHS Bahamas; BT BTN Bhutan; BV BVT Bouvet Island; BW BWA Botswana; BY BLR Belarus; BZ BLZ Belize;
+CA CAN Canada; CC CCK Cocos (Keeling) Islands;
+CD COD DR Congo/DRC/Democratic Republic of the Congo/Congo (DRC)/Congo Kinshasa;
+CF CAF Central African Republic; CG COG Republic of the Congo/Congo Republic/Congo Brazzaville;
+CH CHE Switzerland; CI CIV Côte d'Ivoire/Ivory Coast; CK COK Cook Islands; CL CHL Chile; CM CMR Cameroon;
+CN CHN China; CO COL Colombia; CR CRI Costa Rica; CU CUB Cuba; CV CPV Cabo Verde/Cape Verde; CW CUW Curaçao;
+CX CXR Christmas Island; CY CYP Cyprus; CZ CZE Czechia/Czech Republic; DE DEU Germany; DJ DJI Djibouti;
+DK DNK Denmark; DM DMA Dominica; DO DOM Dominican Republic; DZ DZA Algeria; EC ECU Ecuador; EE EST Estonia;
+EG EGY Egypt; EH ESH Western Sahara; ER ERI Eritrea; ES ESP Spain; ET ETH Ethiopia; FI FIN Finland;
+FJ FJI Fiji; FK FLK Falkland Islands; FM FSM Micronesia; FO FRO Faroe Islands; FR FRA France; GA GAB Gabon;
+GB GBR United Kingdom/Great Britain; GD GRD Grenada; GE GEO Georgia; GF GUF French Guiana; GG GGY Guernsey;
+GH GHA Ghana; GI GIB Gibraltar; GL GRL Greenland; GM GMB Gambia; GN GIN Guinea; GP GLP Guadeloupe;
+GQ GNQ Equatorial Guinea; GR GRC Greece; GS SGS South Georgia and South Sandwich Islands; GT GTM Guatemala;
+GU GUM Guam; GW GNB Guinea-Bissau; GY GUY Guyana; HK HKG Hong Kong/Hong Kong SAR;
+HM HMD Heard and McDonald Islands; HN HND Honduras; HR HRV Croatia; HT HTI Haiti; HU HUN Hungary;
+ID IDN Indonesia; IE IRL Ireland; IL ISR Israel; IM IMN Isle of Man; IN IND India;
+IO IOT British Indian Ocean Territory; IQ IRQ Iraq; IR IRN Iran/Islamic Republic of Iran; IS ISL Iceland;
+IT ITA Italy; JE JEY Jersey; JM JAM Jamaica; JO JOR Jordan; JP JPN Japan; KE KEN Kenya; KG KGZ Kyrgyzstan;
+KH KHM Cambodia; KI KIR Kiribati; KM COM Comoros; KN KNA St. Kitts & Nevis; KP PRK North Korea; KR KOR Korea;
+KW KWT Kuwait; KY CYM Cayman Islands; KZ KAZ Kazakhstan; LA LAO Laos/Lao PDR; LB LBN Lebanon; LC LCA St. Lucia;
+LI LIE Liechtenstein; LK LKA Sri Lanka; LR LBR Liberia; LS LSO Lesotho; LT LTU Lithuania; LU LUX Luxembourg;
+LV LVA Latvia; LY LBY Libya; MA MAR Morocco; MC MCO Monaco; MD MDA Moldova/Republic of Moldova;
+ME MNE Montenegro; MF MAF St. Martin; MG MDG Madagascar; MH MHL Marshall Islands;
+MK MKD North Macedonia/Macedonia; ML MLI Mali; MM MMR Myanmar/Burma; MN MNG Mongolia;
+MO MAC Macao/Macau/Macao SAR; MP MNP Northern Mariana Islands; MQ MTQ Martinique; MR MRT Mauritania;
+MS MSR Montserrat; MT MLT Malta; MU MUS Mauritius; MV MDV Maldives; MW MWI Malawi; MX MEX Mexico;
+MY MYS Malaysia; MZ MOZ Mozambique; NA NAM Namibia; NC NCL New Caledonia; NE NER Niger; NF NFK Norfolk Island;
+NG NGA Nigeria; NI NIC Nicaragua; NL NLD Netherlands; NO NOR Norway; NP NPL Nepal; NR NRU Nauru; NU NIU Niue;
+NZ NZL New Zealand; OM OMN Oman; PA PAN Panama; PE PER Peru; PF PYF French Polynesia; PG PNG Papua New Guinea;
+PH PHL Philippines; PK PAK Pakistan; PL POL Poland; PM SPM St. Pierre & Miquelon; PN PCN Pitcairn Islands;
+PR PRI Puerto Rico; PS PSE Palestinian Authority/Palestine/State of Palestine; PT PRT Portugal; PW PLW Palau;
+PY PRY Paraguay; QA QAT Qatar; RE REU Réunion; RO ROU Romania; RS SRB Serbia; RU RUS Russia; RW RWA Rwanda;
+SA SAU Saudi Arabia; SB SLB Solomon Islands; SC SYC Seychelles; SD SDN Sudan; SE SWE Sweden; SG SGP Singapore;
+SH SHN St Helena, Ascension, Tristan da Cunha; SI SVN Slovenia; SJ SJM Svalbard & Jan Mayen; SK SVK Slovakia;
+SL SLE Sierra Leone; SM SMR San Marino; SN SEN Senegal; SO SOM Somalia; SR SUR Suriname; SS SSD South Sudan;
+ST STP São Tomé & Príncipe; SV SLV El Salvador; SX SXM Sint Maarten; SY SYR Syria/Syrian Arab Republic;
+SZ SWZ Eswatini/Swaziland; TC TCA Turks & Caicos Islands; TD TCD Chad; TF ATF French Southern Territories;
+TG TGO Togo; TH THA Thailand; TJ TJK Tajikistan; TK TKL Tokelau; TL TLS Timor-Leste/East Timor;
+TM TKM Turkmenistan; TN TUN Tunisia; TO TON Tonga; TR TUR Türkiye; TT TTO Trinidad & Tobago; TV TUV Tuvalu;
+TW TWN Taiwan; TZ TZA Tanzania/United Republic of Tanzania; UA UKR Ukraine; UG UGA Uganda;
+UM UMI U.S. Outlying Islands; US USA United States; UY URY Uruguay; UZ UZB Uzbekistan;
+VA VAT Vatican City/Holy See; VC VCT St. Vincent & Grenadines; VE VEN Venezuela; VG VGB British Virgin Islands;
+VI VIR U.S. Virgin Islands; VN VNM Vietnam; VU VUT Vanuatu; WF WLF Wallis & Futuna; WS WSM Samoa; YE YEM Yemen;
+YT MYT Mayotte; ZA ZAF South Africa; ZM ZMB Zambia; ZW ZWE Zimbabwe
+"""
+
+
+def country_key(text: str) -> str:
+    """Compare country names without accents, punctuation or a leading 'the'."""
+    text = unicodedata.normalize("NFKD", str(text).upper().replace("&", " AND "))
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    text = re.sub(r"[^A-Z0-9]+", " ", text.replace(".", "").replace("'", "").replace("\u2019", "")).strip()
+    return re.sub(r"^THE ", "", text)
+
+
+_COUNTRIES = [entry.strip().split(" ", 2) for entry in _COUNTRY_TABLE.replace("\n", " ").split(";")]
+ISO_COUNTRIES = {iso2 for iso2, _, _ in _COUNTRIES}
+ISO2_TO_ISO3 = {iso2: iso3 for iso2, iso3, _ in _COUNTRIES}   # Dynamics 365 F&O stores ISO-3 by default
 
 # Names and ISO-3 codes that legacy systems commonly store instead of ISO-2.
 COUNTRY_SYNONYMS = {
@@ -39,6 +98,10 @@ COUNTRY_SYNONYMS = {
     "ISRAEL": "IL", "ISR": "IL", "GREECE": "GR", "GRC": "GR", "CZECH REPUBLIC": "CZ", "CZECHIA": "CZ",
     "HUNGARY": "HU", "ROMANIA": "RO", "UKRAINE": "UA",
 }
+COUNTRY_LOOKUP = {country_key(k): v for k, v in COUNTRY_SYNONYMS.items()}
+for _iso2, _iso3, _names in _COUNTRIES:
+    for _name in (_iso3, *_names.split("/")):
+        COUNTRY_LOOKUP.setdefault(country_key(_name), _iso2)
 
 ISO_CURRENCIES = set("""
 AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN
@@ -50,12 +113,13 @@ SHP SLE SOS SRD SSP STN SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD 
 VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWL
 """.split())
 
-# Only unambiguous symbols/words. "RS" (INR/PKR/LKR...) is deliberately absent:
+# Only unambiguous symbols/words. "RS" (INR/PKR/LKR...), "$" (USD/CAD/AUD/SGD...) and
+# "¥" (JPY/CNY) are deliberately absent:
 # an ambiguous value is flagged for a human rather than guessed.
 CURRENCY_SYNONYMS = {
-    "$": "USD", "US$": "USD", "USD$": "USD", "DOLLAR": "USD", "US DOLLAR": "USD", "DOLLARS": "USD",
+    "US$": "USD", "USD$": "USD", "US DOLLAR": "USD", "US DOLLARS": "USD",
     "€": "EUR", "EURO": "EUR", "EUROS": "EUR", "£": "GBP", "POUND STERLING": "GBP", "STERLING": "GBP",
-    "GBP£": "GBP", "¥": "JPY", "YEN": "JPY", "RMB": "CNY", "YUAN": "CNY", "₹": "INR",
+    "GBP£": "GBP", "YEN": "JPY", "RMB": "CNY", "YUAN": "CNY", "₹": "INR",
     "INDIAN RUPEE": "INR", "PAKISTANI RUPEE": "PKR", "PKRS": "PKR", "AED DIRHAM": "AED",
     "UAE DIRHAM": "AED", "SAUDI RIYAL": "SAR", "QATARI RIYAL": "QAR", "CAD$": "CAD", "C$": "CAD",
     "A$": "AUD", "AU$": "AUD", "NZ$": "NZD", "S$": "SGD", "CHF.": "CHF", "SFR": "CHF",
@@ -99,6 +163,9 @@ UOM_SYNONYMS = {
     "CBM": "M3", "CU M": "M3", "H": "HR", "HRS": "HR", "HOUR": "HR", "HOURS": "HR",
     "DAYS": "DAY", "D": "DAY",
 }
+
+# Weights are held in kilograms, the unit the ERP weight columns are read in.
+KG_PER_UNIT = {"KG": 1.0, "G": 0.001, "MG": 0.000001, "T": 1000.0, "LB": 0.45359237, "OZ": 0.028349523125}
 
 ACCOUNT_TYPES = ("Asset", "Liability", "Equity", "Revenue", "Expense")
 
@@ -153,6 +220,10 @@ ITEM_TYPE_SYNONYMS = {
 TRUE_VALUES = {"1", "Y", "YES", "TRUE", "T", "ACTIVE", "A", "ENABLED", "OPEN"}
 FALSE_VALUES = {"0", "N", "NO", "FALSE", "F", "INACTIVE", "I", "DISABLED", "BLOCKED", "CLOSED", "OBSOLETE"}
 
+# Values of a "Blocked" style column, where yes means the record is NOT active.
+BLOCKED_YES = {"1", "Y", "YES", "TRUE", "T", "X", "ALL", "BLOCKED", "CLOSED", "INACTIVE", "ON HOLD"}
+BLOCKED_NO = {"0", "N", "NO", "FALSE", "F", "NONE", "ACTIVE", "OPEN"}
+
 # Legal-form spellings normalised in organisation names (applied to the end of the name).
 LEGAL_SUFFIXES = [
     (r"(?:private\s+limited|pvt\.?\s*ltd\.?|\(pvt\.?\)\s*ltd\.?)", "Pvt Ltd"),
@@ -193,14 +264,3 @@ DEFAULT_COA_DIGIT_RULES = {
     "1": "Asset", "2": "Liability", "3": "Equity", "4": "Revenue",
     "5": "Expense", "6": "Expense", "7": "Expense", "8": "Expense", "9": "Expense",
 }
-
-
-# ISO-2 -> ISO-3 (Dynamics 365 F&O stores ISO-3 country/region IDs by default).
-ISO2_TO_ISO3 = {v: k for k, v in COUNTRY_SYNONYMS.items() if len(k) == 3 and k.isalpha()}
-ISO2_TO_ISO3.update({"US": "USA", "GB": "GBR", "CZ": "CZE", "HU": "HUN", "RO": "ROU", "UA": "UKR",
-                     "LU": "LUX", "IS": "ISL", "CY": "CYP", "MT": "MLT", "SK": "SVK", "SI": "SVN",
-                     "HR": "HRV", "RS": "SRB", "BG": "BGR", "LT": "LTU", "LV": "LVA", "EE": "EST",
-                     "CL": "CHL", "CO": "COL", "PE": "PER", "VE": "VEN", "EC": "ECU", "UY": "URY",
-                     "DZ": "DZA", "TN": "TUN", "LY": "LBY", "ET": "ETH", "GH": "GHA", "TZ": "TZA",
-                     "UG": "UGA", "SY": "SYR", "YE": "YEM", "KZ": "KAZ", "UZ": "UZB", "MM": "MMR",
-                     "KH": "KHM", "MO": "MAC", "MV": "MDV"})

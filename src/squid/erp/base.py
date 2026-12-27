@@ -6,7 +6,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 
-TARGET_KINDS = ("key", "code", "text", "number", "enum", "uom", "const", "computed")
+TARGET_KINDS = ("key", "code", "text", "number", "enum", "uom", "const", "computed", "setup")
 
 
 @dataclass
@@ -22,6 +22,8 @@ class TargetField:
       uom      - canonical unit translated through the target's ``uom_map``
       const    - fixed value from target configuration (``default``)
       computed - built by ``fn(frame) -> Series`` from several canonical fields
+      setup    - a code that only exists in the receiving company (posting groups);
+                 left blank and reported until the value map supplies it
     """
     name: str
     source: Optional[str] = None
@@ -35,6 +37,8 @@ class TargetField:
     consumes: Tuple[str, ...] = ()
     reconcile: Optional[Tuple[str, float]] = None   # (canonical numeric field, sign) for CP3 totals
     unique: bool = False       # two records may not share a value, or the ERP overwrites one
+    company_currency: str = ""  # "blank": leave out the company's own currency; "amount": amounts are read in it
+    only_for: Tuple[Any, ...] = ()   # setup fields: source values that need the code (default: all)
     note: str = ""
 
     @property
@@ -50,6 +54,7 @@ class TargetEntity:
     fields: List[TargetField]
     file_stem: str = ""
     note: str = ""
+    headings: str = ""     # what to do with heading accounts, for ERPs that have no such record
     table: str = ""        # ERP table the records land in, when several entities share one; default target_name
 
     def field(self, name: str) -> TargetField:

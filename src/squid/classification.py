@@ -41,16 +41,22 @@ def _classify_items(df, schema, rules, log):
                 for cat, words in rules.items()}
     for idx, r in df.iterrows():
         text = " ".join(str(r.get(c) or "") for c in (text_field, "description", "brand") if c in df.columns)
+        uom = r.get(uom_field)
+        # 'Installation Service' is a service; 'Support bracket' and 'Delivery box' are goods
+        rx = compiled.get("SERVICE")
+        goods = not is_blank(r.get("barcode")) or not is_blank(r.get("weight"))
+        named = bool(rx and re.search(rx.pattern + r"\W*$", str(r.get(text_field) or ""), re.I))
+        service = (r[type_field] == "Service" or uom in ("HR", "DAY")
+                   or (is_blank(r[type_field]) and not goods
+                       and (named or str(r["category"] or "").upper() in ("SERVICE", "SERVICES"))))
         if is_blank(r["category"]):
             for cat, rx in compiled.items():
-                if rx.search(text):
+                if rx.search(text) and (cat != "SERVICE" or service):
                     df.at[idx, "category"] = cat
                     log.append(_log(r["_squid_row"], "category", None, cat, "keyword rule"))
                     break
         if is_blank(r[type_field]):
-            uom = r.get(uom_field)
-            cat = df.at[idx, "category"]
-            new = "Service" if (uom in ("HR", "DAY") or cat == "SERVICE") else "Inventory"
+            new = "Service" if service else "Inventory"
             df.at[idx, type_field] = new
             log.append(_log(r["_squid_row"], type_field, None, new, "unit/category rule"))
 
@@ -98,7 +104,10 @@ def _classify_coa(df, digit_rules, log):
         lambda t: "Balance Sheet" if t in ("Asset", "Liability", "Equity")
         else ("Income Statement" if t in ("Revenue", "Expense") else None))
     children = set(p for p in df["parent_account"] if not is_blank(p))
-    df["posting"] = df["account_code"].map(lambda c: "Heading" if c in children else "Posting")
+    # an account that carries a balance is posted to, even when others sit below it
+    balances = df["opening_balance"] if "opening_balance" in df.columns else [None] * len(df)
+    df["posting"] = ["Heading" if c in children and (is_blank(b) or b == 0) else "Posting"
+                     for c, b in zip(df["account_code"], balances)]
 
 
 def _classify_party(df, schema, home_country, log):

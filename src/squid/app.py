@@ -632,9 +632,14 @@ class SquidApp(tk.Tk):
         self._button(top, "Load clean dataset", self.load_clean).grid(row=0, column=0)
         self.loaded_label = ttk.Label(top, text="No dataset loaded", style="Muted.TLabel")
         self.loaded_label.grid(row=0, column=1, sticky="w", padx=px(12))
-        self.map_label = ttk.Label(top, text="Optional: translates your codes to the ERP's", style="Muted.TLabel")
-        self.map_label.grid(row=0, column=2, padx=px(12))
-        self._button(top, "Load value map", self.load_map).grid(row=0, column=3)
+        ttk.Label(top, text="Company currency", style="Body.TLabel").grid(row=0, column=2)
+        self.currency = tk.StringVar()
+        ttk.Entry(top, width=5, font=t.body, textvariable=self.currency).grid(row=0, column=3, padx=(px(8), px(6)))
+        ttk.Label(top, text="e.g. PKR", style="Muted.TLabel").grid(row=0, column=4)
+        self.currency.trace_add("write", lambda *_: self.on_currency())
+        self.map_label = ttk.Label(top, text="Optional: your codes to the ERP's", style="Muted.TLabel")
+        self.map_label.grid(row=0, column=5, padx=(px(20), px(12)))
+        self._button(top, "Load value map", self.load_map).grid(row=0, column=6)
 
         self.target = tk.StringVar(value="")
         erps = ttk.Frame(page)
@@ -764,9 +769,22 @@ class SquidApp(tk.Tk):
     def on_target(self):
         if self.busy or self.stage2_source is None or not self.target.get():
             return
-        src, tgt, maps = self.stage2_source, self.target.get(), self.value_maps
-        self.run_bg("Converting", lambda: convert(src, tgt, value_maps=maps), self.after_convert,
-                    self._reset_conversion)
+        src, tgt, maps, cur = self.stage2_source, self.target.get(), self.value_maps, self._currency()
+        self.run_bg("Converting", lambda: convert(src, tgt, value_maps=maps, company_currency=cur),
+                    self.after_convert, self._reset_conversion)
+
+    def _currency(self):
+        return self.currency.get().strip().upper()
+
+    def on_currency(self):
+        """Convert again once a full currency code is typed; never leave a result made with another one."""
+        if self.busy:
+            self.after(150, self.on_currency)
+        elif self.stage2_source is not None and self.target.get():
+            if len(self._currency()) in (0, 3):
+                self.on_target()
+            else:
+                self._reset_conversion()
 
     def after_convert(self, conv):
         self.conversion = conv

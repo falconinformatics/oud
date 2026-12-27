@@ -12,8 +12,9 @@ from .checkpoints import CheckpointError, CheckpointResult
 from .clean import CleanResult, _numeric_totals
 from .erp import ERPTarget, TargetEntity, get_target
 from .io import PathLike, SourceData, load
+from .reference import ISO_CURRENCIES
 from .schemas import EntitySchema, detect_entity, get_schema
-from .standardize import STANDARDIZERS, is_blank
+from .standardize import STANDARDIZERS, is_blank, is_placeholder
 
 TOLERANCE = 0.005
 
@@ -110,7 +111,10 @@ def _clean_tables(source) -> Dict[str, tuple]:
             if f.name in df.columns and f.kind in ("number", "bool"):
                 df[f.name] = df[f.name].map(STANDARDIZERS[f.kind]).astype(object)
             elif f.name in df.columns:
-                df[f.name] = df[f.name].map(lambda v: None if is_blank(v) else v).astype(object)
+                src = df[f.name]
+                empty = src.map(    # in clean data the country NA is Namibia
+                    is_blank if f.kind == "country" else is_placeholder)
+                df[f.name] = src.astype(object).mask(empty, None)
         if "_squid_row" not in df.columns:
             df["_squid_row"] = range(2, len(df) + 2)
         manifest = source.manifest.get(name) or source.manifest.get(entity) or {}
@@ -124,8 +128,60 @@ def _clean_tables(source) -> Dict[str, tuple]:
 # Mapping (Stage 2, step 3) + Checkpoint 2
 # --------------------------------------------------------------------------
 
+def _mapped(table: Dict, value) -> tuple:
+    """Look a value up in the user's value map: (found, target value). '*' stands for any other value."""
+    for k in (value, str(value)):
+        if k in table:
+            return True, table[k]
+    folded = {str(k).casefold(): v for k, v in table.items()}
+    if str(value).casefold() in folded:
+        return True, folded[str(value).casefold()]
+    return ("*" in table), table.get("*")
+
+
+def _check_currency(cp: CheckpointResult, df: pd.DataFrame, target: ERPTarget, tentity: TargetEntity,
+                    company: Optional[str]) -> None:
+    """The ERP reads some fields in the company's own currency; say which records that affects."""
+    uses = {tf.company_currency: tf for tf in tentity.fields if tf.company_currency}
+    if not uses or "currency" not in df.columns:
+        return
+    if "blank" in uses and not company:
+        cp.add("Company currency set", False,
+               f"{uses['blank'].name} must be blank for records in the company's own currency; "
+               "set the company currency so Squid can do this", "warning")
+    if "amount" in uses and "credit_limit" in df.columns:
+        rows = [c for c, v in zip(df["currency"], df["credit_limit"])
+                if isinstance(v, (int, float)) and not is_blank(v) and v and not is_blank(c)]
+        foreign = [c for c in rows if c != company] if company else (rows if len(set(rows)) > 1 else [])
+        if foreign:
+            cp.add("Credit limits in company currency", False,
+                   f"{target.label} reads credit limits in the company currency{f' ({company})' if company else ''}, "
+                   f"but {len(foreign)} belong to records in {', '.join(sorted(set(foreign)))}; amounts are not "
+                   "converted, so check them", "warning")
+
+
+def _check_accounts(cp: CheckpointResult, df: pd.DataFrame, tentity: TargetEntity) -> None:
+    codes = set(df["account_code"])
+    if "posting" in df.columns:
+        heads = df[df["posting"] == "Heading"]
+        if len(heads) and "opening_balance" in df.columns:
+            bad = [k for k, b in zip(heads["account_code"], heads["opening_balance"]) if not is_blank(b) and b != 0]
+            if bad:
+                cp.add("Heading accounts have no balance", False,
+                       f"balances cannot be posted to heading accounts: {', '.join(map(str, bad[:5]))}")
+        if len(heads) and tentity.headings:
+            cp.add("Heading accounts", False, f"{len(heads)} heading account(s) "
+                   f"({', '.join(heads['account_code'].astype(str).head(5))}). {tentity.headings}", "warning")
+    if "parent_account" in df.columns and any(tf.source == "parent_account" for tf in tentity.fields):
+        absent = sorted({str(p) for p in df["parent_account"] if not is_blank(p) and p not in codes})
+        if absent:
+            cp.add("Parent accounts in this file", False,
+                   f"not in this file, so they must already exist in the ERP: {', '.join(absent[:5])}", "warning")
+
+
 def map_table(df: pd.DataFrame, schema: EntitySchema, target: ERPTarget, tentity: TargetEntity,
-              value_maps: Optional[Dict[str, Dict]] = None, truncate: bool = True):
+              value_maps: Optional[Dict[str, Dict]] = None, truncate: bool = True,
+              company_currency: Optional[str] = None):
     """Build the ERP-format frame and Checkpoint 2 for one entity."""
     value_maps = value_maps or {}
     cp = CheckpointResult(2, "Conversion check", f"{schema.label} -> {target.label} {tentity.target_name}")
@@ -149,17 +205,41 @@ def map_table(df: pd.DataFrame, schema: EntitySchema, target: ERPTarget, tentity
         bad = [str(v) for v in df[f] if not is_blank(v) and not isinstance(v, (int, float))] if f in df.columns else []
         if bad:
             problems["code"].append(f"{f}: {len(bad)} value(s) are not readable numbers ({', '.join(bad[:3])})")
+    if {"weight", "weight_uom"} <= set(df.columns):
+        other = sorted({str(u) for w, u in zip(df["weight"], df["weight_uom"])
+                        if not is_blank(w) and not is_blank(u) and u != "KG"})
+        if other:
+            problems["code"].append(f"weight: must be in KG, found {', '.join(other)}; clean the file in Stage 1 first")
+    setup = []
     for tf in tentity.fields:
+        table = value_maps.get(tf.name, {})
         if tf.kind == "const":
-            col = pd.Series([tf.default] * n, index=df.index, dtype=object)
+            col = pd.Series([table.get("*", tf.default)] * n, index=df.index, dtype=object)
+        elif tf.kind == "setup":
+            src = df[tf.source] if tf.source in df.columns else pd.Series([None] * n, index=df.index, dtype=object)
+            needed = src.map(lambda v: not tf.only_for or v in tf.only_for).astype(bool)
+            col = pd.Series([_mapped(table, v)[1] if need else None for v, need in zip(src, needed)],
+                            index=df.index, dtype=object)
+            blank = int((needed & col.map(is_blank)).sum())
+            if blank:
+                setup.append(f"{tf.name} ({blank})")
         elif tf.kind == "computed":
             col = tf.fn(df).reindex(df.index) if all(c in df.columns for c in tf.consumes) else pd.Series([None] * n, index=df.index)
         else:
             src = df[tf.source] if tf.source in df.columns else pd.Series([None] * n, index=df.index, dtype=object)
             col = src.copy().astype(object)
             mask = ~src.map(is_blank)
-            if tf.name in value_maps:   # user cross-reference table, e.g. {"ITCL": {"ELECTRONICS": "ELEC"}}
-                col[mask] = col[mask].map(lambda v: value_maps[tf.name].get(v, v))
+            by_user = pd.Series(False, index=df.index)
+            if table and tf.kind not in ("number", "key"):
+                # user cross-reference, e.g. {"ITCL": {"ELECTRONICS": "ELEC"}}: written exactly as given
+                hits = {v: _mapped(table, v) for v in set(col[mask])}
+                by_user = mask & col.map(lambda v: not is_blank(v) and hits[v][0]).astype(bool)
+                col[by_user] = col[by_user].map(lambda v: hits[v][1])
+                mask = mask & ~by_user
+            if tf.company_currency == "blank" and company_currency:
+                own = mask & (src == company_currency)
+                col[own] = ""
+                mask = mask & ~own
             if tf.transform is not None:
                 col[mask] = col[mask].map(tf.transform)
             if tf.kind == "enum":
@@ -174,7 +254,8 @@ def map_table(df: pd.DataFrame, schema: EntitySchema, target: ERPTarget, tentity
                     problems["code"].append(f"{tf.name}: unit(s) {', '.join(bad)} have no {target.label} unit")
                 col[mask] = col[mask].map(lambda v: target.uom_map.get(v, v))
             # nothing dropped: every source value must survive the transform
-            lost = int((mask & col.map(is_blank)).sum())
+            meant = {v for v in (tf.values or {}).values() if is_blank(v)}   # e.g. Blocked = "" for active records
+            lost = int((mask & col.map(lambda v: is_blank(v) and v not in meant)).sum())
             if lost:
                 problems["lost"].append(f"{tf.name}: {lost} value(s) of {tf.source} could not be converted")
         # lengths
@@ -231,6 +312,13 @@ def map_table(df: pd.DataFrame, schema: EntitySchema, target: ERPTarget, tentity
             clash = out[tf.name][out[tf.name].notna() & out[tf.name].duplicated(keep=False)]
             cp.add(f"Unique {tf.name} values", clash.empty, "no two records share one" if clash.empty else
                    f"shared by several records: {', '.join(sorted(set(map(str, clash)))[:5])}")
+    _check_currency(cp, df, target, tentity, company_currency)
+    if schema.name == "coa":
+        _check_accounts(cp, df, tentity)
+    if setup:
+        cp.add("Setup codes supplied", False,
+               f"blank until you add them to the value map (source_value * covers all records): {', '.join(setup)}; "
+               "records without them load but cannot be posted", "warning")
     custom = sorted(set(target.uom_map.get(u, u) for u in used_units if u in target.custom_uoms))
     if custom:
         cp.add("Units to create in target", False,
@@ -267,12 +355,16 @@ def _check_shared_tables(tables: Dict[str, ConvertedTable]) -> None:
 
 def convert(source: Union[CleanResult, PathLike, SourceData], target: Union[str, ERPTarget],
             entities: Optional[List[str]] = None, value_maps: Optional[Dict[str, Dict[str, Dict]]] = None,
-            truncate: bool = True) -> ConversionResult:
+            truncate: bool = True, company_currency: Optional[str] = None) -> ConversionResult:
     """Convert a clean dataset into the chosen ERP's import format (Checkpoint 2).
 
     ``value_maps`` holds optional cross-reference tables per entity and target
     column, e.g. ``{"item": {"ITCL": {"ELECTRONICS": "ELEC"}}}``.
+    ``company_currency`` is the currency of the company that receives the data, e.g. ``"PKR"``.
     """
+    company_currency = (company_currency or "").strip().upper() or None
+    if company_currency and company_currency not in ISO_CURRENCIES:
+        raise ValueError(f"Company currency {company_currency!r} is not a 3-letter currency code such as PKR")
     tgt = target if isinstance(target, ERPTarget) else get_target(target)
     tables = _clean_tables(source)
     out: Dict[str, ConvertedTable] = {}
@@ -281,7 +373,8 @@ def convert(source: Union[CleanResult, PathLike, SourceData], target: Union[str,
             continue
         schema = get_schema(entity)
         tentity = tgt.entity(entity)
-        mapped, cp2, notes = map_table(df, schema, tgt, tentity, (value_maps or {}).get(entity), truncate)
+        mapped, cp2, notes = map_table(df, schema, tgt, tentity, (value_maps or {}).get(entity), truncate,
+                                       company_currency)
         out[key] = ConvertedTable(entity, schema, tentity, df.reset_index(drop=True), mapped, cp2, manifest, notes)
     _check_shared_tables(out)
     return ConversionResult(tgt, out, clean_result=source if isinstance(source, CleanResult) else None)
@@ -370,6 +463,7 @@ def load_value_maps(path: PathLike) -> Dict[str, Dict[str, Dict]]:
 
     Columns: entity, target_field, source_value, target_value. Example row:
     ``customer, TEPY, NET30, 030`` turns NET30 into 030 in Infor's TEPY column.
+    ``*`` as source value covers every value that has no row of its own.
     """
     from pathlib import Path as _P
     p = _P(path)

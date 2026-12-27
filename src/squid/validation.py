@@ -8,7 +8,7 @@ import pandas as pd
 
 from . import reference as ref
 from .schemas import EntitySchema
-from .standardize import is_blank
+from .standardize import NAMIBIA_OR_BLANK, is_blank
 
 ISSUE_COLUMNS = ["_squid_row", "key", "field", "severity", "rule", "message", "value"]
 EMAIL_RE = re.compile(r"^[a-z0-9._%+\-']+@[a-z0-9.\-]+\.[a-z]{2,}$")
@@ -59,7 +59,8 @@ def validate(df: pd.DataFrame, schema: EntitySchema) -> pd.DataFrame:
                                          "phone number must have 7-15 digits", v))
             elif kind == "country" and v not in ref.ISO_COUNTRIES:
                 issues.append(_issue(row, k, f.name, sev_bad, "country_code",
-                                     "not a recognised ISO 3166 country", v))
+                                     "'NA' may mean Namibia or 'not available'; write Namibia or leave it blank"
+                                     if v == NAMIBIA_OR_BLANK else "not a recognised ISO 3166 country", v))
             elif kind == "currency" and v not in ref.ISO_CURRENCIES:
                 issues.append(_issue(row, k, f.name, sev_bad, "currency_code",
                                      "not a recognised ISO 4217 currency (ambiguous values are not guessed)", v))
@@ -95,6 +96,21 @@ def validate(df: pd.DataFrame, schema: EntitySchema) -> pd.DataFrame:
             elif not is_blank(p) and p == k:
                 issues.append(_issue(row, k, "parent_account", "error", "parent_self",
                                      "account is its own parent", p))
+        parents = {k: p for k, p in zip(df[key], df["parent_account"]) if not is_blank(k) and not is_blank(p)}
+        for row, k in zip(df["_squid_row"], df[key]):
+            seen, cur = [], parents.get(k)
+            while cur in parents and cur not in seen and cur != k:
+                seen.append(cur)
+                cur = parents[cur]
+            if seen and cur == k:
+                issues.append(_issue(row, k, "parent_account", "error", "parent_loop",
+                                     f"parent accounts form a loop: {' > '.join([k, *seen, k])}", parents[k]))
+
+    if {"weight", "weight_uom"} <= set(df.columns):
+        for row, k, w, u in zip(df["_squid_row"], keys, df["weight"], df["weight_uom"]):
+            if not is_blank(w) and not is_blank(u) and u not in ref.KG_PER_UNIT:
+                issues.append(_issue(row, k, "weight_uom", "error", "weight_unit",
+                                     f"{u} is not a unit of weight", u))
 
     if schema.name == "item" and {"cost", "price"} <= set(df.columns):
         for row, k, c, p in zip(df["_squid_row"], df[key], df["cost"], df["price"]):
