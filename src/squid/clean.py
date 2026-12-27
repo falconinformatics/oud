@@ -19,6 +19,7 @@ from .validation import completeness, validate
 # Mandatory fields Squid can derive when the source has no such column.
 DERIVABLE = {"coa": {"account_type"}}
 CHANGE_COLUMNS = ["_squid_row", "field", "before", "after", "step"]
+TOTAL_TOLERANCE = 0.01
 
 
 @dataclass
@@ -124,6 +125,36 @@ def _numeric_totals(df: pd.DataFrame, schema: EntitySchema) -> Dict[str, float]:
     return totals
 
 
+def _unreadable(df: pd.DataFrame, field: str) -> int:
+    return int(sum(1 for v in df[field] if not is_blank(v) and not isinstance(v, (int, float))))
+
+
+def _check_totals(cp1: CheckpointResult, schema: EntitySchema, source: pd.DataFrame, clean: pd.DataFrame,
+                  totals: Dict[str, Dict[str, float]]) -> None:
+    """Tie every numeric column back to the original file, so no amount can vanish unnoticed."""
+    for f, src in totals["source"].items():
+        kept, held, dup = (totals[k].get(f, 0.0) for k in ("clean", "rejected", "duplicates"))
+        bad = _unreadable(source, f)
+        cp1.add(f"Source total accounted for: {f}", abs(src - kept - held - dup) <= TOTAL_TOLERANCE,
+                f"source {src:,.2f} = clean {kept:,.2f} + held back {held:,.2f} + duplicates {dup:,.2f}"
+                + (f"; {bad} unreadable value(s) held back" if bad else ""))
+    f = "opening_balance"
+    if schema.name != "coa" or f not in totals["source"]:
+        return
+    src, kept, bad = totals["source"][f], totals["clean"].get(f, 0.0), _unreadable(source, f)
+    if bad:
+        cp1.add("Opening balances complete", False, f"{bad} opening balance(s) could not be read; correct them at source")
+    elif abs(src) <= TOTAL_TOLERANCE:     # a balanced ledger must still balance after cleaning
+        ok = abs(kept) <= TOTAL_TOLERANCE
+        cp1.add("Opening balances still balance", ok, "debits equal credits in the source and in the clean data" if ok else
+                f"the source balances to zero but the clean data is out by {kept:,.2f}; "
+                "fix the accounts that were held back or removed")
+    else:
+        cp1.add("Opening balances add to zero", False,
+                f"the source is out of balance by {src:,.2f} and the clean data by {kept:,.2f}; "
+                "review before posting the opening journal", "warning")
+
+
 def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = None,
                 options: Optional[CleanOptions] = None) -> Union[CleanTable, str]:
     """Clean one table. Returns a CleanTable, or a string reason if the table is not master data."""
@@ -163,6 +194,7 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
 
     # --- standardise -------------------------------------------------------
     std, changes = standardize_frame(df, schema)
+    source_std = std
     logs: List[dict] = []
 
     # --- exact duplicates ----------------------------------------------------
@@ -172,6 +204,7 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
         logs.append({"_squid_row": r, "field": "*", "before": None, "after": None,
                      "step": "dedupe: exact duplicate row removed"})
     exact_removed = int(exact.sum())
+    duplicate_totals = _numeric_totals(std.loc[exact], schema)
     std = std.loc[~exact]
 
     # --- flag duplicates before merging (for the source check / before-score) ---
@@ -191,9 +224,12 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
     merged_rows = 0
     if opt.merge_key_duplicates and not missing:
         before_n = len(std)
-        std, mlog = merge_key_duplicates(std, schema)
+        before_totals = _numeric_totals(std, schema)
+        std, mlog = merge_key_duplicates(std, schema, opt.fuzzy_threshold)
         logs.extend(mlog)
         merged_rows = before_n - len(std)
+        for f, v in _numeric_totals(std, schema).items():
+            duplicate_totals[f] = round(duplicate_totals.get(f, 0.0) + before_totals[f] - v, 6)
 
     # --- classify -------------------------------------------------------------
     if not missing:
@@ -233,6 +269,8 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
     cp1.add("Rows reconcile", rec,
             f"{raw_rows} source = {len(clean)} clean + {len(rejected)} held back + {merged_rows} merged "
             f"+ {exact_removed} exact duplicates")
+    totals = {"source": _numeric_totals(source_std, schema), "clean": _numeric_totals(clean, schema),
+              "rejected": _numeric_totals(rejected, schema), "duplicates": duplicate_totals}
     if missing:
         cp1.add("Clean dataset built", False, "cannot clean without the required columns; map them and re-run")
     else:
@@ -241,6 +279,7 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
                 f"{blank_clean} blank mandatory values remain")
         uniq = not clean[schema.key].duplicated().any()
         cp1.add("Keys unique in clean data", uniq, "every key appears once" if uniq else "duplicate keys remain")
+        _check_totals(cp1, schema, source_std, clean, totals)
     cp1.add("Clean dataset not empty", len(clean) > 0, f"{len(clean)} clean records")
     if len(rejected):
         cp1.add("Records held back", False, f"{len(rejected)} records need fixing at source (see Rejected)", "warning")
@@ -250,7 +289,8 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
     manifest = {
         "entity": entity, "source_table": source_name, "raw_rows": raw_rows, "clean_rows": len(clean),
         "rejected_rows": len(rejected), "merged_rows": merged_rows, "exact_duplicates_removed": exact_removed,
-        "totals": _numeric_totals(clean, schema), "score_before": score_before["overall"],
+        "totals": totals["clean"], "source_totals": totals["source"], "rejected_totals": totals["rejected"],
+        "duplicate_totals": totals["duplicates"], "score_before": score_before["overall"],
         "score_after": score_after["overall"], "checkpoint1_passed": cp1.passed,
     }
     readiness = readiness_for(cp1, score_after, len(clean), len(rejected), len(dups), opt.min_ready_score)

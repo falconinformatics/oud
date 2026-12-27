@@ -124,36 +124,89 @@ def std_uom(value: Any) -> Optional[str]:
     return ref.UOM_SYNONYMS.get(key, key)
 
 
+_AMOUNT_SYMBOLS = re.compile("[$\u20ac\u00a3\u00a5\u20b9\u20a8]")
+_GROUPED = {",": re.compile(r"\d{1,3}(?:,\d{2,3})*,\d{3}"), ".": re.compile(r"\d{1,3}(?:\.\d{3})+")}
+
+
+def _strip_amount_words(text: str) -> str:
+    """Remove currency words, symbols and the '/-' ending around an amount, and nothing else."""
+    text = _AMOUNT_SYMBOLS.sub(" ", text).strip()
+    before = None
+    while before != text:
+        before = text
+        m = re.match(r"([A-Za-z]+)\.?\s*(?=\S)", text)
+        if m and m.group(1).upper() in ref.AMOUNT_WORDS:
+            text = text[m.end():]
+        m = re.search(r"(?<![A-Za-z])([A-Za-z]+)\.?$", text)
+        if m and m.group(1).upper() in ref.AMOUNT_WORDS:
+            text = text[:m.start()].rstrip()
+        text = re.sub(r"\s*/[-=]$", "", text)      # 'Rs. 500/-' is 500, not minus 500
+    return text
+
+
+def _parse_digits(text: str) -> Optional[float]:
+    """Read digits with thousands and decimal separators; None if the grouping makes no sense."""
+    if re.fullmatch(r"\d+(?:\.\d+)?[eE][+-]?\d+", text):   # spreadsheet notation, 1.5E+05
+        return float(text)
+    if re.fullmatch(r"\d{1,3}(?:[ '\u2019]\d{3})+(?:[.,]\d+)?", text):   # 1 234,50 or 1'234.50
+        text = re.sub(r"[ '\u2019]", "", text)
+        text = text.replace(",", ".")
+    if not re.fullmatch(r"[\d.,]*\d[\d.,]*", text):
+        return None
+    if "," in text and "." in text:
+        dec = "," if text.rfind(",") > text.rfind(".") else "."
+        group = "." if dec == "," else ","
+        head, _, tail = text.rpartition(dec)
+        if dec in head or not re.fullmatch(r"\d*", tail) or not _GROUPED[group].fullmatch(head):
+            return None
+        return float(head.replace(group, "") + "." + (tail or "0"))
+    for sep in ",.":
+        if text.count(sep) > 1:         # 1,50,000 or 1.500.000: can only be thousands
+            return float(text.replace(sep, "")) if _GROUPED[sep].fullmatch(text) else None
+    if "," in text:                     # one comma: 1,500 is thousands; 1,5 and 0,125 are decimals
+        head, _, tail = text.partition(",")
+        if len(tail) == 3 and head.strip("0"):
+            return float(head + tail) if re.fullmatch(r"[1-9]\d{0,2}", head) else None
+        text = f"{head or 0}.{tail or 0}"
+    return float(text)
+
+
 def parse_number(value: Any) -> Any:
-    """Parse legacy number formats: '1,234.50', '1.234,50', '$ 99', '(120.00)', '12-'."""
+    """Parse legacy number formats: '1,234.50', '1.234,50', 'Rs. 500/-', '(120.00)', '12-', '1.5E+05'.
+
+    Text that is not clearly one amount ('500 Cr', '2 lakh', '5 kg') is returned unchanged,
+    so validation holds it back instead of loading a wrong figure.
+    """
     if is_blank(value):
         return None
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return float(value)
-    text = str(value).strip()
-    neg = False
+    original = str(value).strip()
+    text = _strip_amount_words(original.replace("\u00a0", " ").replace("\u202f", " "))
+    signs = 0
     if text.startswith("(") and text.endswith(")"):
-        neg, text = True, text[1:-1]
+        signs, text = 1, _strip_amount_words(text[1:-1])
+    if text[:1] in ("-", "+"):
+        signs, text = signs + (text[0] == "-"), _strip_amount_words(text[1:])
     if text.endswith("-"):
-        neg, text = True, text[:-1]
-    text = re.sub(r"[^\d,.\-]", "", text)
-    if text.startswith("-"):
-        neg, text = (not neg), text[1:]
-    if not text or not re.search(r"\d", text):
-        return str(value).strip()
-    if "," in text and "." in text:
-        if text.rfind(",") > text.rfind("."):
-            text = text.replace(".", "").replace(",", ".")
-        else:
-            text = text.replace(",", "")
-    elif "," in text:
-        head, _, tail = text.rpartition(",")
-        text = text.replace(",", "") if len(tail) == 3 else head.replace(",", "") + "." + tail
-    try:
-        number = float(text)
-    except ValueError:
-        return str(value).strip()
-    return -number if neg else number
+        signs, text = signs + 1, text[:-1].strip()
+    number = _parse_digits(text) if signs <= 1 else None
+    if number is None:
+        return original
+    return -number if signs and number else number
+
+
+def parse_balance(value: Any) -> Any:
+    """Parse a ledger balance. 'Dr' is positive and 'Cr' is negative: '500 Cr' -> -500."""
+    text = "" if is_blank(value) else str(value).strip()
+    m = (re.fullmatch(r"(?i)(?P<n>.*?\d.*?)\s*(?<![a-z])(?P<side>cr|dr|credit|debit)\.?", text)
+         or re.fullmatch(r"(?i)(?P<side>cr|dr|credit|debit)(?![a-z])\.?\s*(?P<n>.*\d.*)", text))
+    if not m:
+        return parse_number(value)
+    number = parse_number(m["n"])
+    if not isinstance(number, float) or number < 0:   # '(500) Cr' has two signs: do not guess
+        return text
+    return -number if number and m["side"][0] in "cC" else number
 
 
 def std_bool(value: Any) -> Any:
@@ -179,9 +232,13 @@ def std_account_type(value: Any) -> Optional[str]:
             return t
     if key in ref.ACCOUNT_TYPE_SYNONYMS:
         return ref.ACCOUNT_TYPE_SYNONYMS[key]
-    for word in key.split(" "):
-        if word in ref.ACCOUNT_TYPE_SYNONYMS and len(word) > 1:
-            return ref.ACCOUNT_TYPE_SYNONYMS[word]
+    # The last word names the type ('Interest Income', 'Sales Tax Payable'), unless a word such as
+    # 'prepaid' or 'accrued' moves it to the other statement. Anything else is left for a person.
+    words = key.split(" ")
+    if words[-1] in ref.ACCOUNT_TYPE_ENDINGS_ALWAYS:
+        return ref.ACCOUNT_TYPE_ENDINGS_ALWAYS[words[-1]]
+    if words[-1] in ref.ACCOUNT_TYPE_ENDINGS and not ref.ACCOUNT_TYPE_REVERSERS & set(words):
+        return ref.ACCOUNT_TYPE_ENDINGS[words[-1]]
     return text
 
 
@@ -202,6 +259,8 @@ STANDARDIZERS: Dict[str, Callable[[Any], Any]] = {
     "number": parse_number, "bool": std_bool, "account_type": std_account_type,
     "item_type": std_item_type,
 }
+# fields where Dr/Cr is a sign; elsewhere 'Cr' may mean crore, so it is not interpreted
+FIELD_STANDARDIZERS: Dict[str, Callable[[Any], Any]] = {"opening_balance": parse_balance}
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -226,7 +285,7 @@ def standardize_frame(df: pd.DataFrame, schema: EntitySchema) -> Tuple[pd.DataFr
     for f in schema.fields:
         if f.name not in out.columns:
             continue
-        fn = STANDARDIZERS[f.kind]
+        fn = FIELD_STANDARDIZERS.get(f.name, STANDARDIZERS[f.kind])
         before = out[f.name].tolist()
         after = [fn(v) for v in before]
         out[f.name] = pd.Series(after, index=out.index, dtype=object)

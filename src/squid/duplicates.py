@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from difflib import SequenceMatcher
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
 
@@ -97,8 +97,41 @@ def find_duplicates(df: pd.DataFrame, schema: EntitySchema, threshold: float = 0
     return out.sort_values(["row_a", "row_b"]).reset_index(drop=True) if len(out) else out
 
 
-def merge_key_duplicates(df: pd.DataFrame, schema: EntitySchema) -> Tuple[pd.DataFrame, List[dict]]:
+def merge_conflict(a, b, schema: EntitySchema, threshold: float = 0.88) -> Optional[str]:
+    """Why two records with the same key must not be merged, or None if they are the same thing."""
+    def code(row, f):
+        v = row.get(f)
+        return "" if is_blank(v) else re.sub(r"[^A-Z0-9]", "", str(v).upper())
+
+    if schema.name == "coa":   # merging would drop one of the balances
+        if all(isinstance(r.get("opening_balance"), float) and r.get("opening_balance") for r in (a, b)):
+            return "both records carry an opening balance"
+    same_identity = False
+    for f in ("tax_id", "barcode"):
+        if code(a, f) and code(b, f):
+            if code(a, f) != code(b, f):
+                return f"different {f}: {a[f]} / {b[f]}"
+            same_identity = True
+    na, nb = a.get(schema.name_field), b.get(schema.name_field)
+    if same_identity or is_blank(na) or is_blank(nb):
+        return None
+    ka, kb = name_key(na), name_key(nb)
+    if not ka or not kb:   # names in a non-Latin script have no comparison key
+        ka, kb = str(na).casefold(), str(nb).casefold()
+    if ka == kb:
+        return None
+    if re.findall(r"\d+", ka) == re.findall(r"\d+", kb) and SequenceMatcher(None, ka, kb).ratio() >= threshold:
+        return None
+    return f"different {schema.name_field}: {na} / {nb}"
+
+
+def merge_key_duplicates(df: pd.DataFrame, schema: EntitySchema,
+                         threshold: float = 0.88) -> Tuple[pd.DataFrame, List[dict]]:
     """Collapse records sharing the same key into one survivor.
+
+    Only records that describe the same thing are merged. If they differ (see
+    :func:`merge_conflict`) all of them are left in place, and validation holds
+    them back because their key is not unique.
 
     The survivor is the most complete record; its blank fields are filled from
     the other records. Conflicting non-blank values are kept from the survivor
@@ -121,6 +154,13 @@ def merge_key_duplicates(df: pd.DataFrame, schema: EntitySchema) -> Tuple[pd.Dat
         survivor_idx = filled.idxmax()
         survivor = df.loc[survivor_idx].copy()
         others = grp.drop(index=survivor_idx)
+        conflict = next(filter(None, (merge_conflict(survivor, o, schema, threshold)
+                                      for _, o in others.iterrows())), None)
+        if conflict:
+            log.extend({"_squid_row": r, "field": key, "before": k, "after": k,
+                        "step": f"merge: not merged, {conflict}"} for r in grp["_squid_row"])
+            keep_rows.extend(grp.index.tolist())
+            continue
         for oidx, other in others.iterrows():
             for f in fields:
                 sv, ov = survivor[f], other[f]

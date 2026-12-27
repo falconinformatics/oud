@@ -29,6 +29,24 @@ def _sheet_names(conv) -> Dict[str, str]:
     return names
 
 
+def csv_names(conv) -> Dict[str, str]:
+    """A distinct CSV file name per table, also when two sheets hold the same entity."""
+    names, used = {}, set()
+    for e, t in conv.tables.items():
+        base = f"{conv.target.code}_{t.target_entity.file_stem or e}"
+        name = base
+        if name.lower() in used:
+            sheet = re.sub(r"[^A-Za-z0-9]+", "_", e[len(t.entity):]).strip("_")
+            name, n = f"{base}_{sheet}" if sheet else f"{base}_2", 2
+            stem = name
+            while name.lower() in used:
+                n += 1
+                name = f"{stem}_{n}"
+        used.add(name.lower())
+        names[e] = f"{name}.csv"
+    return names
+
+
 def find_rar() -> Optional[str]:
     """Locate a RAR command-line tool (WinRAR's rar.exe). RAR is proprietary: Python cannot write it."""
     for cand in ("rar", "Rar.exe"):
@@ -72,9 +90,9 @@ def export_all(conv, folder: PathLike, clean=None, bundle: bool = True, archive:
     files.append(erp_xlsx)
     csv_files = []
     if csv:
+        names = csv_names(conv)
         for e, t in conv.tables.items():
-            stem = t.target_entity.file_stem or e
-            p = folder / f"{tag}_{stem}.csv"
+            p = folder / names[e]
             t.output.to_csv(p, index=False, encoding="utf-8-sig")
             csv_files.append(p)
         files += csv_files

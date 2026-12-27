@@ -61,6 +61,13 @@ CURRENCY_SYNONYMS = {
     "A$": "AUD", "AU$": "AUD", "NZ$": "NZD", "S$": "SGD", "CHF.": "CHF", "SFR": "CHF",
 }
 
+# Words allowed around an amount. Any other word ('lakh', 'million', 'kg') changes its meaning.
+AMOUNT_WORDS = ISO_CURRENCIES | {
+    "RS", "RE", "RUPEE", "RUPEES", "PKRS", "US", "DOLLAR", "DOLLARS", "EURO", "EUROS", "POUND", "POUNDS",
+    "DH", "DHS", "DIRHAM", "DIRHAMS", "SR", "RIYAL", "RIYALS", "RMB", "YUAN", "YEN", "SFR", "TK", "AU", "NZ",
+    "HK", "C", "A", "S", "LCY", "ONLY",
+}
+
 # Squid canonical units of measure and the spellings found in legacy data.
 UOM_CANONICAL = {
     "EA": "Each", "BOX": "Box", "PACK": "Pack", "DZ": "Dozen", "SET": "Set", "PAIR": "Pair",
@@ -100,13 +107,35 @@ ACCOUNT_TYPE_SYNONYMS = {
     "BANK": "Asset", "CASH": "Asset", "RECEIVABLE": "Asset", "INVENTORY": "Asset",
     "L": "Liability", "LIABILITY": "Liability", "LIABILITIES": "Liability", "PAYABLE": "Liability",
     "CURRENT LIABILITY": "Liability", "LONG TERM LIABILITY": "Liability",
-    "E": "Equity", "EQUITY": "Equity", "CAPITAL": "Equity", "OWNERS EQUITY": "Equity",
+    "Q": "Equity", "EQUITY": "Equity",   # a bare "E" may be Equity or Expense, so it is not guessed
+    "CAPITAL": "Equity", "OWNERS EQUITY": "Equity",
     "RETAINED EARNINGS": "Equity",
     "R": "Revenue", "REVENUE": "Revenue", "INCOME": "Revenue", "SALES": "Revenue",
     "OTHER INCOME": "Revenue", "I": "Revenue",
     "X": "Expense", "EXPENSE": "Expense", "EXPENSES": "Expense", "EXP": "Expense", "COST": "Expense",
     "COGS": "Expense", "COST OF SALES": "Expense", "COST OF GOODS SOLD": "Expense",
     "OPERATING EXPENSE": "Expense",
+    # names whose words point to the wrong statement
+    "PREPAID EXPENSE": "Asset", "PREPAID EXPENSES": "Asset", "PREPAYMENT": "Asset", "PREPAYMENTS": "Asset",
+    "ACCRUED INCOME": "Asset", "ACCRUED REVENUE": "Asset", "ACCUMULATED DEPRECIATION": "Asset",
+    "ACCRUED EXPENSE": "Liability", "ACCRUED EXPENSES": "Liability", "ACCRUALS": "Liability",
+    "DEFERRED INCOME": "Liability", "DEFERRED REVENUE": "Liability", "UNEARNED INCOME": "Liability",
+    "UNEARNED REVENUE": "Liability", "BANK LOAN": "Liability", "BANK LOANS": "Liability",
+    "BANK OVERDRAFT": "Liability",
+    "CASH AND BANK": "Asset", "BANK AND CASH": "Asset", "SHARE CAPITAL": "Equity",
+}
+
+# Last word of a longer type name.
+ACCOUNT_TYPE_ENDINGS_ALWAYS = {
+    "PAYABLE": "Liability", "PAYABLES": "Liability", "RECEIVABLE": "Asset", "RECEIVABLES": "Asset",
+    "LIABILITY": "Liability", "LIABILITIES": "Liability", "ASSET": "Asset", "ASSETS": "Asset", "EQUITY": "Equity",
+}
+ACCOUNT_TYPE_ENDINGS = {
+    "EXPENSE": "Expense", "EXPENSES": "Expense", "REVENUE": "Revenue", "REVENUES": "Revenue", "INCOME": "Revenue",
+}
+ACCOUNT_TYPE_REVERSERS = {
+    "PREPAID", "ACCRUED", "DEFERRED", "UNEARNED", "ADVANCE", "OUTSTANDING", "PROVISION", "PROVISIONS", "RESERVE",
+    "COMPREHENSIVE", "CAPITALISED", "CAPITALIZED", "UNBILLED", "PAYABLE", "RECEIVABLE", "ASSET", "LIABILITY",
 }
 
 ITEM_TYPES = ("Inventory", "Service", "NonInventory")

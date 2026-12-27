@@ -15,7 +15,7 @@ from . import __version__, theme as th
 from .clean import CleanOptions, clean
 from .convert import convert, finalize, load_value_maps
 from .erp import list_targets
-from .export import export_all, write_erp_excel
+from .export import csv_names, export_all, write_erp_excel
 from .reports import write_excel_report, write_pdf_report
 
 PREVIEW_ROWS = 500
@@ -891,9 +891,9 @@ class SquidApp(tk.Tk):
         d, conv = self._ask_dir(), self.conversion
         if d:
             def work():
+                names = csv_names(conv)
                 for e, t in conv.tables.items():
-                    t.output.to_csv(d / f"{conv.target.code}_{t.target_entity.file_stem or e}.csv",
-                                    index=False, encoding="utf-8-sig")
+                    t.output.to_csv(d / names[e], index=False, encoding="utf-8-sig")
             self._download(work, f"CSV files to {d}")
 
 

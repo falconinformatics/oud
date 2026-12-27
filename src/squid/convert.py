@@ -145,6 +145,10 @@ def map_table(df: pd.DataFrame, schema: EntitySchema, target: ERPTarget, tentity
 
     problems = {"length": [], "truncated": [], "code": [], "required": [], "lost": [], "invented": []}
     used_units = set()
+    for f in schema.numeric:    # a text amount would load as garbage and be skipped by the totals
+        bad = [str(v) for v in df[f] if not is_blank(v) and not isinstance(v, (int, float))] if f in df.columns else []
+        if bad:
+            problems["code"].append(f"{f}: {len(bad)} value(s) are not readable numbers ({', '.join(bad[:3])})")
     for tf in tentity.fields:
         if tf.kind == "const":
             col = pd.Series([tf.default] * n, index=df.index, dtype=object)
@@ -222,6 +226,11 @@ def map_table(df: pd.DataFrame, schema: EntitySchema, target: ERPTarget, tentity
            else "; ".join(problems["lost"]))
     cp.add("Nothing invented", not problems["invented"], "no target value without a source value"
            if not problems["invented"] else f"unexpected values in {', '.join(problems['invented'])}")
+    for tf in tentity.fields:
+        if tf.unique:
+            clash = out[tf.name][out[tf.name].notna() & out[tf.name].duplicated(keep=False)]
+            cp.add(f"Unique {tf.name} values", clash.empty, "no two records share one" if clash.empty else
+                   f"shared by several records: {', '.join(sorted(set(map(str, clash)))[:5])}")
     custom = sorted(set(target.uom_map.get(u, u) for u in used_units if u in target.custom_uoms))
     if custom:
         cp.add("Units to create in target", False,
@@ -231,6 +240,29 @@ def map_table(df: pd.DataFrame, schema: EntitySchema, target: ERPTarget, tentity
         notes.append("Configuration defaults (check before loading): " + ", ".join(consts))
     notes += [f"{tf.name}: {tf.note}" for tf in tentity.fields if tf.note]
     return out, cp, notes
+
+
+def _check_shared_tables(tables: Dict[str, ConvertedTable]) -> None:
+    """Records from different sheets must not use the same number in one ERP table: the last would win."""
+    groups: Dict[str, List[str]] = {}
+    for name, t in tables.items():
+        groups.setdefault(t.target_entity.table or t.target_entity.target_name, []).append(name)
+    for table, names in groups.items():
+        if len(names) < 2:
+            continue
+        owners: Dict[str, List[str]] = {}
+        for name in names:
+            for k in set(tables[name].output[tables[name].target_entity.key].map(str)):
+                owners.setdefault(k, []).append(name)
+        clash = sorted(k for k, who in owners.items() if len(who) > 1)
+        for name in names:
+            mine = [k for k in clash if name in owners[k]]
+            others = ", ".join(n for n in names if n != name)
+            tables[name].checkpoint2.add(
+                "Numbers unique across sheets", not mine,
+                f"no number is also used in {others}, which loads into the same {table} table" if not mine else
+                f"{len(mine)} number(s) also used in {others}, which loads into the same {table} table: "
+                f"{', '.join(mine[:5])}; keep each number in one sheet")
 
 
 def convert(source: Union[CleanResult, PathLike, SourceData], target: Union[str, ERPTarget],
@@ -251,6 +283,7 @@ def convert(source: Union[CleanResult, PathLike, SourceData], target: Union[str,
         tentity = tgt.entity(entity)
         mapped, cp2, notes = map_table(df, schema, tgt, tentity, (value_maps or {}).get(entity), truncate)
         out[key] = ConvertedTable(entity, schema, tentity, df.reset_index(drop=True), mapped, cp2, manifest, notes)
+    _check_shared_tables(out)
     return ConversionResult(tgt, out, clean_result=source if isinstance(source, CleanResult) else None)
 
 
@@ -310,7 +343,13 @@ def finalize(conv: ConversionResult, force: bool = False) -> ConversionResult:
                                     if isinstance(v, (int, float)) and not isinstance(v, bool) and not pd.isna(v))
             expected = src_totals.get(f, 0.0)
             cp.add(f"Totals match: {f}", abs(total - expected) <= TOLERANCE,
-                   f"source {expected:,.2f} = output {total:,.2f}")
+                   f"clean {expected:,.2f} = output {total:,.2f}")
+            if f in (m.get("source_totals") or {}):   # and back to the original file
+                original = float(m["source_totals"][f])
+                held = float((m.get("rejected_totals") or {}).get(f, 0.0))
+                dup = float((m.get("duplicate_totals") or {}).get(f, 0.0))
+                cp.add(f"Original file total: {f}", abs(original - total - held - dup) <= TOLERANCE,
+                       f"original {original:,.2f} = output {total:,.2f} + held back {held:,.2f} + duplicates {dup:,.2f}")
 
         key_src = t.target_entity.field(t.target_entity.key).source
         same_keys = set(t.source[key_src]) == set(t.output[t.target_entity.key])

@@ -66,7 +66,10 @@ Cleaning rules:
 
 - Ambiguous values (for example the currency "Rs") are never guessed. They are flagged.
 - Records with a blank or invalid mandatory field are held back in a *Rejected* sheet with the reason, so they are not silently dropped.
-- Records with the same key are merged into the most complete one. Conflicts go to the change log.
+- Records with the same key are merged into the most complete one only if they describe the same thing. If the name, tax ID or barcode differs, or two accounts both carry a balance, all of them are held back.
+- Amounts are read in the usual formats (`1,234.50`, `1.234,50`, `1,50,000`, `Rs. 500/-`, `(120.00)`). Anything unclear, such as `2 lakh`, is held back with the reason. In opening balances, `Dr` is positive and `Cr` is negative.
+- Every numeric column is tied back to the original file: source = output + held back + duplicates. If the source ledger balances to zero, the clean one must too, or Checkpoint 1 fails.
+- A number may be used only once per ERP table. For example, an item and a product with the same number fail Checkpoint 2 for Business Central, Infor M3 and Odoo.
 - Similar names, or a shared tax ID, e-mail or barcode, are flagged for review and never merged automatically.
 - Every changed cell is recorded in the *Change log* for audit.
 

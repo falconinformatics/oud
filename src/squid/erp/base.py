@@ -34,6 +34,7 @@ class TargetField:
     fn: Optional[Callable[[pd.DataFrame], pd.Series]] = None
     consumes: Tuple[str, ...] = ()
     reconcile: Optional[Tuple[str, float]] = None   # (canonical numeric field, sign) for CP3 totals
+    unique: bool = False       # two records may not share a value, or the ERP overwrites one
     note: str = ""
 
     @property
@@ -49,6 +50,7 @@ class TargetEntity:
     fields: List[TargetField]
     file_stem: str = ""
     note: str = ""
+    table: str = ""        # ERP table the records land in, when several entities share one; default target_name
 
     def field(self, name: str) -> TargetField:
         return next(f for f in self.fields if f.name == name)

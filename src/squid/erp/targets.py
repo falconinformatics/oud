@@ -7,6 +7,7 @@ check them against the receiving company before loading.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 
 import pandas as pd
@@ -19,8 +20,16 @@ BAL = {"Asset": "Balance Sheet", "Liability": "Balance Sheet", "Equity": "Balanc
 
 
 def _ext_id(prefix: str, key: str):
+    """Stable external ID per key. Odoo updates the record that has the same ID, so IDs must never clash."""
+    def one(k) -> str:
+        text = str(k).lower()
+        slug = re.sub(r"[^a-z0-9]+", "_", text).strip("_")
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", text):   # A/1 and A.1 would both read a_1
+            slug = f"{slug}_{hashlib.sha256(text.encode('utf-8')).hexdigest()[:8]}".lstrip("_")
+        return f"squid_{prefix}_{slug}"
+
     def fn(df: pd.DataFrame) -> pd.Series:
-        return df[key].map(lambda k: f"squid_{prefix}_" + re.sub(r"[^a-z0-9]+", "_", str(k).lower()).strip("_"))
+        return df[key].map(one)
     return fn
 
 
@@ -237,7 +246,7 @@ INFOR = register_target(ERPTarget(
             F("EANC", "barcode", "code", max_length=20),
             F("NEWE", "weight", "number"),
             F("STAT", "status", "enum", values={True: "20", False: "90"}),
-        ], file_stem="MMS001"),
+        ], file_stem="MMS001", table="MMS001"),
         "product": TargetEntity("product", "MMS001 Product", "ITNO", [
             F("ITNO", "product_id", "key", True, 15),
             F("ITDS", "name", "text", True, 30),
@@ -248,7 +257,7 @@ INFOR = register_target(ERPTarget(
             F("BUAR", "brand", "text", max_length=10),
             F("NEWE", "weight", "number"),
             F("STAT", "status", "enum", values={True: "20", False: "90"}),
-        ], file_stem="MMS001_Products"),
+        ], file_stem="MMS001_Products", table="MMS001"),
         "coa": TargetEntity("coa", "CRS630 Accounting identity", "AITM", [
             F("AITM", "account_code", "key", True, 8),
             F("TX40", "account_name", "text", True, 40),
@@ -282,7 +291,7 @@ def _odoo_party(entity: str) -> TargetEntity:
     rank = "customer_rank" if entity == "customer" else "supplier_rank"
     return TargetEntity(entity, "res.partner", "ref", [
         F("id", kind="computed", fn=_ext_id(entity, f"{entity}_id"), consumes=(f"{entity}_id",),
-          note="external ID, lets you re-import safely"),
+          unique=True, note="external ID, lets you re-import safely"),
         F("ref", f"{entity}_id", "key", True, 64),
         F("name", "name", "text", True, 256),
         F("is_company", kind="const", default=True),
@@ -301,7 +310,7 @@ def _odoo_party(entity: str) -> TargetEntity:
         F("x_squid_currency", "currency", "code", True, 3,
           note="Odoo partners carry no currency; use to assign pricelists / payable accounts"),
         F("active", "status", "enum", values={True: True, False: False}),
-    ], file_stem=f"res_partner_{entity}s")
+    ], file_stem=f"res_partner_{entity}s", table=f"res.partner {entity}")   # a customer and a vendor may share a ref
 
 
 def _opening(sign: int):
@@ -320,7 +329,7 @@ ODOO = register_target(ERPTarget(
         "customer": _odoo_party("customer"),
         "vendor": _odoo_party("vendor"),
         "item": TargetEntity("item", "product.template", "default_code", [
-            F("id", kind="computed", fn=_ext_id("item", "item_id"), consumes=("item_id",)),
+            F("id", kind="computed", fn=_ext_id("item", "item_id"), consumes=("item_id",), unique=True),
             F("default_code", "item_id", "key", True, 64),
             F("name", "description", "text", True, 256),
             F("detailed_type", "item_type", "enum", True, values=ODOO_TYPES),
@@ -334,7 +343,7 @@ ODOO = register_target(ERPTarget(
             F("active", "status", "enum", values={True: True, False: False}),
         ], file_stem="product_template_items"),
         "product": TargetEntity("product", "product.template", "default_code", [
-            F("id", kind="computed", fn=_ext_id("product", "product_id"), consumes=("product_id",)),
+            F("id", kind="computed", fn=_ext_id("product", "product_id"), consumes=("product_id",), unique=True),
             F("default_code", "product_id", "key", True, 64),
             F("name", "name", "text", True, 256),
             F("description_sale", "description", "text"),

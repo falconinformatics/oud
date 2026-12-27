@@ -67,7 +67,8 @@ def validate(df: pd.DataFrame, schema: EntitySchema) -> pd.DataFrame:
                 issues.append(_issue(row, k, f.name, sev_bad, "uom_code", "unit of measure not recognised", v))
             elif kind == "number":
                 if not isinstance(v, (int, float)):
-                    issues.append(_issue(row, k, f.name, sev_bad, "number_format", "not a number", v))
+                    issues.append(_issue(row, k, f.name, "error", "number_format",
+                                         f"{f.name} is not a readable number: {v}", v))
                 elif f.name in NON_NEGATIVE and v < 0:
                     issues.append(_issue(row, k, f.name, "warning", "negative_value", "negative value", v))
             elif kind == "bool" and not isinstance(v, bool):
@@ -82,7 +83,8 @@ def validate(df: pd.DataFrame, schema: EntitySchema) -> pd.DataFrame:
     if key in df.columns:
         dup = df[key].notna() & df[key].duplicated(keep=False)
         for row, k in zip(df.loc[dup, "_squid_row"], df.loc[dup, key]):
-            issues.append(_issue(row, k, key, "error", "unique_key", "key is not unique", k))
+            issues.append(_issue(row, k, key, "error", "unique_key",
+                                 "code is shared by records that are not the same; give each its own code", k))
 
     if schema.name == "coa" and "parent_account" in df.columns and key in df.columns:
         codes = set(df[key].dropna())
