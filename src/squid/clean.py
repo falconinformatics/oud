@@ -294,7 +294,7 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
                .apply(lambda m: "; ".join(dict.fromkeys(m))) if len(issues) else pd.Series(dtype=object))
     is_err = std["_squid_row"].isin(err_rows)
     rejected = std.loc[is_err].copy()
-    rejected["_squid_reasons"] = rejected["_squid_row"].map(reasons).fillna(
+    rejected["_squid_reasons"] = rejected["_squid_row"].map(reasons).astype(object).fillna(
         "required columns missing" if missing else "")
     clean = std.loc[~is_err].copy().reset_index(drop=True)
     rejected = rejected.reset_index(drop=True)

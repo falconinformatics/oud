@@ -1,6 +1,8 @@
-![SQUID - Enterprise Master Data Quality Toolkit](docs/squid-logo.jpg)
+![SQUID - Enterprise Master Data Quality Toolkit](https://raw.githubusercontent.com/falconinformatics/squid/main/docs/squid-logo.jpg)
 
 # SQUID - Standard Quality & Unified Information Data
+
+**Clean your master data before it reaches the ERP - from Python, the command line or a desktop app.**
 
 Pre-ERP master data cleansing and migration. Squid takes messy legacy master data (Excel, CSV or SQLite),
 cleans it into a finite, validated dataset, converts it to the target ERP's import format, and hands back
@@ -8,9 +10,27 @@ files that are ready to load. Everything runs on your own machine, and no data l
 
 ## Install
 
+Squid needs Python 3.10 or newer.
+
 ```powershell
-pip install -e .[dev]
+pip install squid-mdq
 ```
+
+That one command installs all three parts:
+
+| Part | What it is | How you use it |
+|---|---|---|
+| **Desktop app** | Clean, convert and download in two guided stages | `squid-app` |
+| **Command line** | The same steps for scripts and scheduled jobs | `squid run legacy.xlsx -t odoo -o out/` |
+| **Python library** | The same engine for your own code | `import squid` |
+
+The desktop app uses Tkinter, which comes with Python on Windows and macOS. On Linux, install it with your package manager, for example `sudo apt install python3-tk`.
+
+To work on Squid itself, clone the [repository](https://github.com/falconinformatics/squid) and run `pip install -e .[dev]` inside it.
+
+## What SQUID is *not*
+
+It is not an ERP, a database or a cloud service, and it does not connect to your ERP. It prepares files that you load with the ERP's own import tool. It never invents missing values, and never merges similar records without telling you.
 
 ## Two stages, three checkpoints
 
@@ -38,6 +58,8 @@ conv.export("out/")                                       # ERP Excel, CSVs, PDF
 ```
 
 ## Command line
+
+The sample files are in the [repository](https://github.com/falconinformatics/squid/tree/main/samples), not in the installed package.
 
 ```powershell
 squid assess samples/legacy_master_data.xlsx
@@ -79,7 +101,7 @@ Cleaning rules:
 - Similar names, or a shared tax ID, e-mail or barcode, are flagged for review and never merged automatically.
 - Every changed cell is recorded in the *Change log* for audit.
 
-**Value maps.** Use these when legacy codes do not fit the target, such as Infor's 3-character payment terms. Supply a cross-reference file with the columns `entity,target_field,source_value,target_value`. Examples are in `samples/`.
+**Value maps.** Use these when legacy codes do not fit the target, such as Infor's 3-character payment terms. Supply a cross-reference file with the columns `entity,target_field,source_value,target_value`. Examples are in [`samples/`](https://github.com/falconinformatics/squid/tree/main/samples).
 
 - Weights are converted to kilograms. A weight without a unit is taken as kilograms, with a warning. Only net weight is converted; gross weight stays in the clean dataset.
 - Business Central's Posting, Heading and Total account types, and Odoo's finer account types (Receivable, Payable...), are kept and written back to those ERPs.
@@ -91,16 +113,23 @@ Cleaning rules:
 - **Value map:** a CSV with `entity,target_field,source_value,target_value`. The target value is written exactly as given, and `*` as source value covers every other value. It works for all code fields, including countries and units.
 - **Setup codes:** Business Central posting groups exist only in your company, so Squid leaves them blank and warns until the value map supplies them, for example `customer,Gen. Bus. Posting Group,*,DOMESTIC`.
 
-## Known limits (v0.1)
+## Known limits (v0.1.5)
 
+- Some standard ERP exports are not recognised yet, including certain Dynamics 365 F&O and Odoo column names, and Business Central configuration packages. Columns cannot be mapped by hand yet, so rename those headers before loading.
+- Of the Infor products, only M3 is supported, not CloudSuite Industrial (CSI).
 - Target field names and lengths follow each ERP's standard import route. Check them against your ERP version and company setup. The constants are configuration defaults: item model groups, `SiteWH`. Infor M3 field lengths are not confirmed against Infor documentation.
 - D365 F&O needs ISO-3 country codes. Squid maps about 100 countries, and an unmapped country fails Checkpoint 2.
 - RAR archives need WinRAR's `rar.exe`. Without it, Squid writes ZIP.
-- The rule set does not yet follow the migration article. Once it is available, the cleaning and mapping rules should be aligned with it.
+
+## Links
+
+- [Falcon Informatics](https://falconinformatics.com), the company behind SQUID
+- [Changelog](https://github.com/falconinformatics/squid/blob/main/CHANGELOG.md)
+- [Report a problem](https://github.com/falconinformatics/squid/issues)
 
 ## License
 
-GPL-3.0. See `LICENSE`.
+GPL-3.0. See [`LICENSE`](https://github.com/falconinformatics/squid/blob/main/LICENSE).
 
 ## Tests
 

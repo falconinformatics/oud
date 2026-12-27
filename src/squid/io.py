@@ -51,6 +51,12 @@ class SourceData:
         return iter(self.tables.items())
 
 
+def excel_engine(path: Path) -> Optional[str]:
+    """The reader for an old binary .xls workbook, whichever pandas version is installed; None lets pandas choose."""
+    with open(path, "rb") as f:
+        return "xlrd" if f.read(8) == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" and path.suffix.lower() == ".xls" else None
+
+
 def _read_csv(path: Path) -> pd.DataFrame:
     sep = "\t" if path.suffix.lower() == ".tsv" else None
     last_err = None
@@ -86,7 +92,8 @@ def load(path: Union[PathLike, Sequence[PathLike]], sheets: Optional[Iterable[st
     manifest: Dict[str, dict] = {}
     try:
         if ext in EXCEL_EXT:
-            book = pd.read_excel(path, sheet_name=None, dtype=str, keep_default_na=False)
+            book = pd.read_excel(path, sheet_name=None, dtype=str, keep_default_na=False,
+                                 engine=excel_engine(path))
             for name, df in book.items():
                 if name.strip().lower() == MANIFEST_SHEET.lower():
                     manifest = _manifest_from_frame(df)

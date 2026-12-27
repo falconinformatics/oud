@@ -11,7 +11,7 @@ Pre-ERP master data cleansing and migration. Typical use::
     conv = squid.finalize(conv)                                          # Checkpoint 3
     conv.export("out/")                                                  # files, reports, archive
 """
-__version__ = "0.1.0"
+__version__ = "0.1.5"
 
 from .checkpoints import Check, CheckpointError, CheckpointResult  # noqa: E402
 from .clean import CleanOptions, CleanResult, CleanTable, clean  # noqa: E402

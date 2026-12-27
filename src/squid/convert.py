@@ -11,7 +11,7 @@ import pandas as pd
 from .checkpoints import CheckpointError, CheckpointResult, held_labels
 from .clean import CleanResult, _numeric_totals
 from .erp import ERPTarget, TargetEntity, get_target
-from .io import PathLike, SourceData, load, table_key
+from .io import PathLike, SourceData, excel_engine, load, table_key
 from .reference import ACCOUNT_DETAILS, ISO_CURRENCIES
 from .schemas import SCHEMAS, EntitySchema, detect_entity, get_schema
 from .standardize import STANDARDIZERS, is_blank, is_placeholder
@@ -545,7 +545,8 @@ def load_value_maps(path: PathLike) -> Dict[str, Dict[str, Dict]]:
     """
     from pathlib import Path as _P
     p = _P(path)
-    df = pd.read_excel(p, dtype=str) if p.suffix.lower() in (".xlsx", ".xls") else pd.read_csv(p, dtype=str)
+    df = pd.read_excel(p, dtype=str, engine=excel_engine(p)) if p.suffix.lower() in (".xlsx", ".xls") \
+        else pd.read_csv(p, dtype=str)
     df.columns = [c.strip().lower() for c in df.columns]
     need = {"entity", "target_field", "source_value", "target_value"}
     if not need <= set(df.columns):

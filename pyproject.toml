@@ -1,28 +1,56 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "squid-mdq"
-version = "0.1.0"
+dynamic = ["version"]
 description = "SQUID - Standard Quality & Unified Information Data: pre-ERP master data cleansing and migration"
 readme = "README.md"
-license = { text = "GPL-3.0-or-later" }
-requires-python = ">=3.9"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "Falcon Informatics" }]
+maintainers = [{ name = "Falcon Informatics", email = "info@falconinformatics.com" }]
+keywords = ["erp", "master data", "data quality", "data cleansing", "migration", "dynamics 365", "business central", "infor m3", "odoo"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Environment :: Win32 (MS Windows)",
+    "Intended Audience :: Information Technology",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business",
+]
+requires-python = ">=3.10"
 dependencies = [
-    "pandas>=1.5",
+    "pandas>=1.5,<4",
     "openpyxl>=3.0",
     "reportlab>=3.6",
+    "xlrd>=2.0.1",
 ]
 
+[project.urls]
+Homepage = "https://falconinformatics.com"
+Repository = "https://github.com/falconinformatics/squid"
+Documentation = "https://github.com/falconinformatics/squid#readme"
+Changelog = "https://github.com/falconinformatics/squid/blob/main/CHANGELOG.md"
+Issues = "https://github.com/falconinformatics/squid/issues"
+
 [project.optional-dependencies]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "xlwt>=1.3"]
 
 [project.scripts]
 squid = "squid.cli:main"
 
 [project.gui-scripts]
 squid-app = "squid.app:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "squid.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
