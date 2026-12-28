@@ -423,14 +423,14 @@ def convert(source: Union[CleanResult, PathLike, List[PathLike], SourceData], ta
 
     ``value_maps`` holds optional cross-reference tables per entity and target
     column, e.g. ``{"item": {"ITCL": {"ELECTRONICS": "ELEC"}}}``.
-    ``company_currency`` is the currency of the company that receives the data, e.g. ``"PKR"``.
+    ``company_currency`` is the currency of the company that receives the data, e.g. ``"USD"``.
 
     A table that failed Checkpoint 1 is left out and listed in ``not_converted``; the others are converted.
     If every table failed, CheckpointError is raised.
     """
     company_currency = (company_currency or "").strip().upper() or None
     if company_currency and company_currency not in ISO_CURRENCIES:
-        raise ValueError(f"Company currency {company_currency!r} is not a 3-letter currency code such as PKR")
+        raise ValueError(f"Company currency {company_currency!r} is not a 3-letter currency code such as USD")
     tgt = target if isinstance(target, ERPTarget) else get_target(target)
     tables, failed = _clean_tables(source)
     held = {k: cp for k, (entity, cp) in failed.items() if not entities or entity in entities}

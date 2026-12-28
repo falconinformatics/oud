@@ -2,7 +2,7 @@
 
 All notable changes to OUD. The library, the command line and the desktop app share one version.
 
-## 0.1.5 - not released yet
+## 0.1.5 - 2026-12-28
 
 First release on PyPI, as `oud`. It needs Python 3.10 or newer.
 

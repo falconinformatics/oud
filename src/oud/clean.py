@@ -373,7 +373,7 @@ def clean(source: Union[PathLike, List[PathLike], SourceData, pd.DataFrame, Dict
     """Run Stage 1 on a file path or a list of them, a loaded SourceData, or DataFrame(s).
 
     Keyword arguments are forwarded to :class:`CleanOptions`, e.g.
-    ``clean("legacy.xlsx", home_country="PK")``.
+    ``clean("legacy.xlsx", home_country="US")``.
     """
     from .io import from_frames
     opt = options or CleanOptions(**kwargs)

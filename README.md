@@ -47,7 +47,7 @@ No table moves to the next stage until it passes the current checkpoint. A table
 ```python
 import oud
 
-cleaned = oud.clean("legacy.xlsx", home_country="PK")     # Stage 1
+cleaned = oud.clean("legacy.xlsx", home_country="US")     # Stage 1
 print(cleaned.summary())
 cleaned = oud.clean(["customers.csv", "items.xlsx"])       # several files are cleaned together
 cleaned.save("out/clean.xlsx")                            # or .db, or format="csv"
@@ -109,17 +109,9 @@ Cleaning rules:
 
 ## Company settings
 
-- **Company currency** (`--company-currency PKR`, or the field in the app): Business Central needs the currency left blank for records in the company's own currency. Credit limits are read in the company currency; OUD lists the ones that belong to foreign-currency records but doesn't convert them.
+- **Company currency** (`--company-currency USD`, or the field in the app): Business Central needs the currency left blank for records in the company's own currency. Credit limits are read in the company currency; OUD lists the ones that belong to foreign-currency records but doesn't convert them.
 - **Value map:** a CSV with `entity,target_field,source_value,target_value`. The target value is written exactly as given, and `*` as source value covers every other value. It works for all code fields, including countries and units.
 - **Setup codes:** Business Central posting groups exist only in your company, so OUD leaves them blank and warns until the value map supplies them, for example `customer,Gen. Bus. Posting Group,*,DOMESTIC`.
-
-## Known limits (v0.1.5)
-
-- Some standard ERP exports are not recognised yet, including certain Dynamics 365 F&O and Odoo column names, and Business Central configuration packages. Columns cannot be mapped by hand yet, so rename those headers before loading.
-- Of the Infor products, only M3 is supported, not CloudSuite Industrial (CSI).
-- Target field names and lengths follow each ERP's standard import route. Check them against your ERP version and company setup. The constants are configuration defaults: item model groups, `SiteWH`. Infor M3 field lengths are not confirmed against Infor documentation.
-- D365 F&O needs ISO-3 country codes. OUD maps about 100 countries, and an unmapped country fails Checkpoint 2.
-- RAR archives need WinRAR's `rar.exe`. Without it, OUD writes ZIP.
 
 ## Links
 

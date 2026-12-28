@@ -440,7 +440,7 @@ class OudApp(tk.Tk):
         ttk.Label(top, text="Home country", style="Body.TLabel").grid(row=0, column=2)
         self.home = ttk.Entry(top, width=5, font=t.body)
         self.home.grid(row=0, column=3, padx=(px(8), px(6)))
-        ttk.Label(top, text="2-letter code, e.g. PK", style="Muted.TLabel").grid(row=0, column=4, padx=(0, px(16)))
+        ttk.Label(top, text="2-letter code, e.g. US", style="Muted.TLabel").grid(row=0, column=4, padx=(0, px(16)))
         self.btn_clean = self._button(top, "Clean data", self.do_clean, primary=True, state="disabled")
         self.btn_clean.grid(row=0, column=5)
 
@@ -665,7 +665,7 @@ class OudApp(tk.Tk):
         ttk.Label(top, text="Company currency", style="Body.TLabel").grid(row=0, column=2)
         self.currency = tk.StringVar()
         ttk.Entry(top, width=5, font=t.body, textvariable=self.currency).grid(row=0, column=3, padx=(px(8), px(6)))
-        ttk.Label(top, text="e.g. PKR", style="Muted.TLabel").grid(row=0, column=4)
+        ttk.Label(top, text="e.g. USD", style="Muted.TLabel").grid(row=0, column=4)
         self.currency.trace_add("write", lambda *_: self.on_currency())
         self.map_label = ttk.Label(top, text="Optional: your codes to the ERP's", style="Muted.TLabel")
         self.map_label.grid(row=0, column=5, padx=(px(20), px(12)))

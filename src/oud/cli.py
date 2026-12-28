@@ -1,7 +1,7 @@
 """Command line interface.
 
     oud assess  legacy.xlsx
-    oud clean   legacy.xlsx -o out/clean.xlsx [--home-country PK]
+    oud clean   legacy.xlsx -o out/clean.xlsx [--home-country US]
     oud clean   customers.csv vendors.csv items.xlsx -o out/clean.xlsx
     oud convert out/clean.xlsx --target d365fo -o out/ [--value-map map.csv]
     oud run     legacy.xlsx --target odoo -o out/
@@ -123,7 +123,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(fn=cmd_clean)
 
     def currency(sp):
-        sp.add_argument("--company-currency", help="currency of the company receiving the data, e.g. PKR")
+        sp.add_argument("--company-currency", help="currency of the company receiving the data, e.g. USD")
 
     targets = [c for c, _ in list_targets()]
     sp = sub.add_parser("convert", help="Stage 2: convert a clean dataset for an ERP (Checkpoints 2 and 3)")

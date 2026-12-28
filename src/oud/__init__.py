@@ -4,7 +4,7 @@ Pre-ERP master data cleansing and migration. Typical use::
 
     import oud
 
-    cleaned = oud.clean("legacy_customers.xlsx", home_country="PK")     # Stage 1 + Checkpoint 1
+    cleaned = oud.clean("legacy_customers.xlsx", home_country="US")     # Stage 1 + Checkpoint 1
     cleaned.save("out/clean.xlsx")
 
     conv = oud.convert(cleaned, target="d365fo")                         # Stage 2 + Checkpoint 2
