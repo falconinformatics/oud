@@ -2,7 +2,7 @@
 
 Every function is pure: it takes a raw value and returns the standardised value.
 A value that cannot be standardised is returned unchanged (trimmed) so that
-validation can flag it — Squid never guesses an ambiguous value.
+validation can flag it — OUD never guesses an ambiguous value.
 """
 from __future__ import annotations
 
@@ -307,7 +307,7 @@ def standardize_frame(df: pd.DataFrame, schema: EntitySchema) -> Tuple[pd.DataFr
     """Standardise every canonical column of ``df``.
 
     Returns the standardised frame and a change log with one row per changed
-    cell: ``_squid_row, field, before, after, step``.
+    cell: ``_oud_row, field, before, after, step``.
     """
     out = df.copy()
     changes: List[dict] = []
@@ -318,11 +318,11 @@ def standardize_frame(df: pd.DataFrame, schema: EntitySchema) -> Tuple[pd.DataFr
         before = out[f.name].tolist()
         after = [fn(v) for v in before]
         out[f.name] = pd.Series(after, index=out.index, dtype=object)
-        for row, b, a in zip(out["_squid_row"], before, after):
+        for row, b, a in zip(out["_oud_row"], before, after):
             if not _same(b, a):
-                changes.append({"_squid_row": row, "field": f.name,
+                changes.append({"_oud_row": row, "field": f.name,
                                 "before": None if is_blank(b) else b, "after": a, "step": "standardize"})
-    return out, pd.DataFrame(changes, columns=["_squid_row", "field", "before", "after", "step"])
+    return out, pd.DataFrame(changes, columns=["_oud_row", "field", "before", "after", "step"])
 
 
 def read_blocked(value: Any) -> Any:
@@ -350,6 +350,6 @@ def weights_to_kg(df: pd.DataFrame) -> Tuple[pd.DataFrame, List[dict]]:
         kg = round(w * factor, 9)
         df.at[idx, "weight"], df.at[idx, "weight_uom"] = kg, "KG"
         for f, before, after in (("weight", w, kg), ("weight_uom", u, "KG")):
-            log.append({"_squid_row": df.at[idx, "_squid_row"], "field": f, "before": before, "after": after,
+            log.append({"_oud_row": df.at[idx, "_oud_row"], "field": f, "before": before, "after": after,
                         "step": "standardize: weight converted to kilograms"})
     return df, log

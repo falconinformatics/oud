@@ -1,6 +1,6 @@
-"""Squid desktop app (tkinter). Runs the same engine as the library, entirely on this machine.
+"""OUD desktop app (tkinter). Runs the same engine as the library, entirely on this machine.
 
-    python -m squid app      or      squid-app
+    python -m oud app      or      oud-app
 """
 from __future__ import annotations
 
@@ -211,14 +211,14 @@ class Choice(ttk.Frame):
         self._set("selected" if on else "!selected")
 
 
-class SquidApp(tk.Tk):
+class OudApp(tk.Tk):
     def __init__(self):
         th.enable_high_dpi()
         th.use_own_taskbar_icon()
         super().__init__()
         self.theme = th.Theme(self)
         px = self.px = self.theme.px
-        self.title("Squid - master data for every ERP")
+        self.title("OUD - master data for every ERP")
         screen_w, screen_h = self.winfo_screenwidth(), self.winfo_screenheight()
         w, h = min(px(1360), int(screen_w * 0.94)), min(px(840), screen_h - px(90))
         self.geometry(f"{w}x{h}+{(screen_w - w) // 2}+{max(0, (screen_h - h - px(70)) // 2)}")
@@ -255,10 +255,10 @@ class SquidApp(tk.Tk):
         self.bind("<Configure>", self._adapt)
 
     def report_callback_exception(self, exc, val, tb):
-        """squid-app has no console, so an unexpected error must be shown, not lost."""
+        """oud-app has no console, so an unexpected error must be shown, not lost."""
         import traceback
         traceback.print_exception(exc, val, tb)
-        messagebox.showerror("Squid", f"Something went wrong:\n{val}")
+        messagebox.showerror("OUD", f"Something went wrong:\n{val}")
 
     def _adapt(self, evt):
         """On a short window (small laptop screens) give the height to the tables."""
@@ -281,7 +281,7 @@ class SquidApp(tk.Tk):
 
         brand = ttk.Frame(bar, style="Nav.TFrame")
         brand.grid(sticky="w", pady=(0, px(26)))
-        ttk.Label(brand, text="Squid", image=t.logo(), style="Brand.TLabel").grid(sticky="w")
+        ttk.Label(brand, text="OUD", image=t.logo(), style="Brand.TLabel").grid(sticky="w")
         ttk.Label(brand, text="Enterprise Master Data\nQuality Toolkit", style="NavMuted.TLabel").grid(
             sticky="w", pady=(px(8), 0))
 
@@ -369,7 +369,7 @@ class SquidApp(tk.Tk):
                 self.status.set(f"{label} did not finish")
                 if failed:
                     failed()
-                messagebox.showerror("Squid", str(err))
+                messagebox.showerror("OUD", str(err))
             else:
                 done(res)
 
@@ -447,7 +447,7 @@ class SquidApp(tk.Tk):
         self.clean_empty = self._empty(
             page, "Start with your legacy master data",
             "Choose one or more Excel, CSV or SQLite files holding customers, vendors, items, products or a chart of accounts. "
-            "Squid recognises column names from SAP, Oracle, Odoo, Infor M3 and Dynamics.",
+            "OUD recognises column names from SAP, Oracle, Odoo, Infor M3 and Dynamics.",
             "Choose files", self.pick_source)
         self.clean_empty.grid(row=2, sticky="nsew", pady=(px(12), 0))
 
@@ -633,7 +633,7 @@ class SquidApp(tk.Tk):
         def saved(files):
             self.clean_path = files[0]
             self.status.set(f"Saved {_count(len(files), 'file')} to {Path(files[0]).parent}")
-            messagebox.showinfo("Squid", "Clean dataset saved:\n" + "\n".join(str(f) for f in files)
+            messagebox.showinfo("OUD", "Clean dataset saved:\n" + "\n".join(str(f) for f in files)
                                 + self._not_included(res.held_back))
         self.run_bg("Saving", lambda: res.save(p, fmt, only_passed=True), saved)
 
@@ -769,7 +769,7 @@ class SquidApp(tk.Tk):
         try:
             self.value_maps = load_value_maps(p)
         except Exception as e:
-            messagebox.showerror("Squid", str(e))
+            messagebox.showerror("OUD", str(e))
             return
         self.map_label.configure(text=_shorten(Path(p).name), style="Field.TLabel")
         self.on_target()
@@ -862,7 +862,7 @@ class SquidApp(tk.Tk):
         t = conv.tables.get(self.entity.get()) if conv else None
         if t is None:
             return
-        have = [c for c in t.source.columns if not str(c).startswith("_squid")]
+        have = [c for c in t.source.columns if not str(c).startswith("_oud")]
         cols = [c for c in t.schema.field_names if c in have]
         self.left_table.fill(t.source[cols + [c for c in have if c not in cols]])
         self.right_table.fill(t.output)
@@ -932,7 +932,7 @@ class SquidApp(tk.Tk):
 
             def saved(res):
                 self.status.set(f"Saved {len(res['files'])} files to {d}")
-                messagebox.showinfo("Squid", f"Saved {len(res['files'])} files and archive:\n{res['archive']}"
+                messagebox.showinfo("OUD", f"Saved {len(res['files'])} files and archive:\n{res['archive']}"
                                     + self._not_included(conv.held_back))
             self.run_bg("Saving", lambda: export_all(conv, d, clean=cleaned), saved)
 
@@ -965,7 +965,7 @@ class SquidApp(tk.Tk):
 
 
 def main():
-    SquidApp().mainloop()
+    OudApp().mainloop()
 
 
 if __name__ == "__main__":

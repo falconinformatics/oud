@@ -16,9 +16,9 @@ from .scoring import dataset_score, profile, record_scores
 from .standardize import account_detail, is_blank, read_blocked, standardize_frame, weights_to_kg
 from .validation import completeness, validate
 
-# Mandatory fields Squid can derive when the source has no such column.
+# Mandatory fields OUD can derive when the source has no such column.
 DERIVABLE = {"coa": {"account_type"}}
-CHANGE_COLUMNS = ["_squid_row", "field", "before", "after", "step"]
+CHANGE_COLUMNS = ["_oud_row", "field", "before", "after", "step"]
 TOTAL_TOLERANCE = 0.01
 
 
@@ -61,8 +61,8 @@ class CleanTable:
 
     def output_frame(self, lineage: bool = True) -> pd.DataFrame:
         cols = [c for c in self.schema.field_names if c in self.clean.columns]
-        cols += [c for c in self.clean.columns if c not in cols and (lineage or not c.startswith("_squid"))
-                 and not c.startswith("_squid_reasons")]
+        cols += [c for c in self.clean.columns if c not in cols and (lineage or not c.startswith("_oud"))
+                 and not c.startswith("_oud_reasons")]
         return self.clean[cols]
 
 
@@ -203,7 +203,7 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
         cp1.add("Unmapped source columns", False,
                 f"kept as src_* columns, not converted: {', '.join(unmapped)}", "warning")
 
-    df = pd.DataFrame({"_squid_row": range(2, len(raw_df) + 2)}, index=raw_df.index)
+    df = pd.DataFrame({"_oud_row": range(2, len(raw_df) + 2)}, index=raw_df.index)
     for src, dst in mapping.items():
         df[dst] = raw_df[src].astype(object)
     for f in schema.field_names:
@@ -223,9 +223,9 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
     if blocked is not None:
         std["status"] = raw_canon["status"].map(read_blocked).astype(object)
         changes = changes[changes["field"] != "status"]
-        logs.extend({"_squid_row": r, "field": "status", "before": b, "after": a,
+        logs.extend({"_oud_row": r, "field": "status", "before": b, "after": a,
                      "step": f"standardize: '{blocked}' column read as the opposite of active"}
-                    for r, b, a in zip(std["_squid_row"], raw_canon["status"], std["status"]))
+                    for r, b, a in zip(std["_oud_row"], raw_canon["status"], std["status"]))
     if "account_type" in mapped_fields:
         std["account_subtype"] = raw_canon["account_type"].map(account_detail).astype(object)
     std, wlog = weights_to_kg(std)
@@ -235,8 +235,8 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
     # --- exact duplicates ----------------------------------------------------
     canon_cols = [c for c in schema.field_names if c in std.columns]
     exact = std.duplicated(subset=canon_cols, keep="first") if canon_cols else pd.Series(False, index=std.index)
-    for r in std.loc[exact, "_squid_row"]:
-        logs.append({"_squid_row": r, "field": "*", "before": None, "after": None,
+    for r in std.loc[exact, "_oud_row"]:
+        logs.append({"_oud_row": r, "field": "*", "before": None, "after": None,
                      "step": "dedupe: exact duplicate row removed"})
     exact_removed = int(exact.sum())
     duplicate_totals = _numeric_totals(std.loc[exact], schema)
@@ -282,26 +282,26 @@ def clean_table(raw_df: pd.DataFrame, source_name: str, entity: Optional[str] = 
     dups = find_duplicates(std, schema, opt.fuzzy_threshold)
     for _, d in dups.iterrows():
         issues = pd.concat([issues, pd.DataFrame([{
-            "_squid_row": d["row_b"], "key": d["key_b"], "field": schema.name_field, "severity": "warning",
+            "_oud_row": d["row_b"], "key": d["key_b"], "field": schema.name_field, "severity": "warning",
             "rule": "possible_duplicate", "message": f"possible duplicate of row {d['row_a']} ({d['detail']})",
             "value": d["key_a"]}])], ignore_index=True)
-    err_rows = set(issues.loc[issues["severity"] == "error", "_squid_row"]) if len(issues) else set()
+    err_rows = set(issues.loc[issues["severity"] == "error", "_oud_row"]) if len(issues) else set()
     if missing:
-        err_rows = set(std["_squid_row"])
+        err_rows = set(std["_oud_row"])
     scores = record_scores(std, schema, issues)
-    std["_squid_quality_score"] = std["_squid_row"].map(scores)
-    reasons = (issues[issues["severity"] == "error"].groupby("_squid_row")["message"]
+    std["_oud_quality_score"] = std["_oud_row"].map(scores)
+    reasons = (issues[issues["severity"] == "error"].groupby("_oud_row")["message"]
                .apply(lambda m: "; ".join(dict.fromkeys(m))) if len(issues) else pd.Series(dtype=object))
-    is_err = std["_squid_row"].isin(err_rows)
+    is_err = std["_oud_row"].isin(err_rows)
     rejected = std.loc[is_err].copy()
-    rejected["_squid_reasons"] = rejected["_squid_row"].map(reasons).astype(object).fillna(
+    rejected["_oud_reasons"] = rejected["_oud_row"].map(reasons).astype(object).fillna(
         "required columns missing" if missing else "")
     clean = std.loc[~is_err].copy().reset_index(drop=True)
     rejected = rejected.reset_index(drop=True)
 
     changes = pd.concat([changes, pd.DataFrame(logs, columns=CHANGE_COLUMNS)], ignore_index=True)
-    clean_issues = issues[issues["_squid_row"].isin(set(clean["_squid_row"]))] if len(issues) else issues
-    clean_dup_rows = len(set(dups["row_b"]) & set(clean["_squid_row"])) if len(dups) else 0
+    clean_issues = issues[issues["_oud_row"].isin(set(clean["_oud_row"]))] if len(issues) else issues
+    clean_dup_rows = len(set(dups["row_b"]) & set(clean["_oud_row"])) if len(dups) else 0
     score_after = dataset_score(clean, schema, clean_issues, duplicate_rows=clean_dup_rows, changed_cells=0)
     comp_after = completeness(clean, schema)
 

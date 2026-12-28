@@ -120,7 +120,7 @@ def write_excel_report(path: PathLike, clean: Optional[CleanResult] = None, conv
 
 
 def _header(clean, conv) -> pd.DataFrame:
-    rows = [("Generated", datetime.now().strftime("%Y-%m-%d %H:%M")), ("Squid version", __version__)]
+    rows = [("Generated", datetime.now().strftime("%Y-%m-%d %H:%M")), ("OUD version", __version__)]
     if clean is not None and clean.source is not None and clean.source.paths:
         rows.append(("Source file" if len(clean.source.paths) == 1 else "Source files",
                      ", ".join(p.name for p in clean.source.paths)))
@@ -149,8 +149,8 @@ def write_pdf_report(path: PathLike, clean: Optional[CleanResult] = None, conv=N
     small = ParagraphStyle("small", parent=styles["BodyText"], fontSize=7.5, leading=9)
     head = ParagraphStyle("head", parent=small, textColor=colors.white, fontName="Helvetica-Bold")
     doc = SimpleDocTemplate(str(path), pagesize=landscape(A4), leftMargin=14 * mm, rightMargin=14 * mm,
-                            topMargin=14 * mm, bottomMargin=14 * mm, title="Squid validation report")
-    story = [Paragraph("SQUID validation report", styles["Title"])]
+                            topMargin=14 * mm, bottomMargin=14 * mm, title="OUD validation report")
+    story = [Paragraph("OUD validation report", styles["Title"])]
 
     def table(df: pd.DataFrame, widths=None, status_col: Optional[str] = None):
         if df.empty:

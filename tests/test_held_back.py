@@ -3,9 +3,9 @@ import openpyxl
 import pandas as pd
 import pytest
 
-import squid
-from squid.cli import main
-from squid.reports import checkpoints_frame, readiness_frame, summary_frame, _header
+import oud
+from oud.cli import main
+from oud.reports import checkpoints_frame, readiness_frame, summary_frame, _header
 
 VENDORS = pd.DataFrame([{"vendor_id": "V1", "name": "Supplies Co", "country": "PK", "currency": "PKR",
                          "vendor_group": "LOCAL"}])
@@ -18,17 +18,17 @@ LONG_CODE = pd.DataFrame([{"customer_id": "C" * 30, "name": "Acme", "country": "
 
 @pytest.fixture
 def stage1():
-    return squid.clean({"customers": NO_COUNTRY, "vendors": VENDORS, "items": ITEMS})
+    return oud.clean({"customers": NO_COUNTRY, "vendors": VENDORS, "items": ITEMS})
 
 
 @pytest.fixture
 def stage2():
-    return squid.finalize(squid.convert(squid.clean({"customers": LONG_CODE, "vendors": VENDORS}), "bc"))
+    return oud.finalize(oud.convert(oud.clean({"customers": LONG_CODE, "vendors": VENDORS}), "bc"))
 
 
 def test_a_table_failing_checkpoint1_is_left_behind(stage1):
     assert not stage1.passed and stage1.usable and set(stage1.held_back) == {"customer"}
-    conv = squid.finalize(squid.convert(stage1, "odoo"))
+    conv = oud.finalize(oud.convert(stage1, "odoo"))
     assert set(conv.ready) == {"vendor", "item"} and conv.held_back["customer"].number == 1
     assert conv.partly_migrated and not conv.migrated and not conv.passed
     assert "HELD BACK: Customer (checkpoint 1)" in conv.summary()
@@ -41,9 +41,9 @@ def test_a_table_failing_checkpoint2_is_left_behind(stage2):
 
 
 def test_a_table_failing_checkpoint3_is_left_behind():
-    conv = squid.convert(squid.clean({"vendors": VENDORS, "items": ITEMS}), "odoo")
+    conv = oud.convert(oud.clean({"vendors": VENDORS, "items": ITEMS}), "odoo")
     conv["item"].manifest["raw_rows"] = 99
-    squid.finalize(conv)
+    oud.finalize(conv)
     assert set(conv.ready) == {"vendor"} and conv.held_back["item"].number == 3 and conv.partly_migrated
 
 
@@ -59,7 +59,7 @@ def test_held_back_records_are_in_no_data_file(stage2, tmp_path):
 def test_reports_name_the_held_back_table(stage1, tmp_path, from_file):
     if from_file:
         stage1.save(tmp_path / "c.xlsx", only_passed=True)
-    conv = squid.finalize(squid.convert(tmp_path / "c.xlsx" if from_file else stage1, "odoo"))
+    conv = oud.finalize(oud.convert(tmp_path / "c.xlsx" if from_file else stage1, "odoo"))
     cleaned = conv.clean_result
     head = _header(cleaned, conv).set_index("item")["value"]
     assert head["Migration status"] == "PARTLY MIGRATED"
@@ -79,19 +79,19 @@ def test_a_saved_file_still_says_what_failed(stage1, tmp_path, fmt, only_passed)
     files = stage1.save(tmp_path / "clean", fmt, only_passed=only_passed)
     data = [f for f in files if f.suffix == ".csv" and f.stem in ("customer", "vendor", "item")] or files[0]
     assert fmt != "csv" or len(data) == (2 if only_passed else 3)
-    conv = squid.finalize(squid.convert(data, "odoo"))
+    conv = oud.finalize(oud.convert(data, "odoo"))
     assert set(conv.ready) == {"vendor", "item"} and len(conv.held_back) == 1
     cp = next(iter(conv.held_back.values()))
     assert cp.number == 1 and any("country" in c.detail for c in cp.failures)
 
 
 def test_nothing_is_exported_when_every_table_failed(tmp_path):
-    with pytest.raises(squid.CheckpointError):
-        squid.convert(squid.clean({"customers": NO_COUNTRY}), "odoo")
-    conv = squid.convert(squid.clean({"customers": LONG_CODE}), "bc")
-    with pytest.raises(squid.CheckpointError):
-        squid.finalize(conv)
-    with pytest.raises(squid.CheckpointError):
+    with pytest.raises(oud.CheckpointError):
+        oud.convert(oud.clean({"customers": NO_COUNTRY}), "odoo")
+    conv = oud.convert(oud.clean({"customers": LONG_CODE}), "bc")
+    with pytest.raises(oud.CheckpointError):
+        oud.finalize(conv)
+    with pytest.raises(oud.CheckpointError):
         conv.export(tmp_path / "out", archive="none")
     assert not list((tmp_path / "out").glob("*"))
 
@@ -99,7 +99,7 @@ def test_nothing_is_exported_when_every_table_failed(tmp_path):
 def test_two_tables_sharing_a_number_are_both_held_back():
     first = LONG_CODE.assign(customer_id="X1")
     second = first.assign(name="Zed")
-    conv = squid.finalize(squid.convert(squid.clean({"a customers": first, "b customers": second, "i": ITEMS}), "odoo"))
+    conv = oud.finalize(oud.convert(oud.clean({"a customers": first, "b customers": second, "i": ITEMS}), "odoo"))
     assert set(conv.ready) == {"item"} and len(conv.held_back) == 2
 
 

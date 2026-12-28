@@ -4,8 +4,8 @@ name: Publish
 # Release never uploads anything. All of CI must pass first.
 #
 # Uses PyPI "Trusted Publishing": no password or token is stored here. One-time setup:
-#   1. On TestPyPI and on PyPI, add a pending trusted publisher: project squid-mdq, owner falconinformatics,
-#      repository squid, workflow publish.yml, environment testpypi or pypi.
+#   1. On TestPyPI and on PyPI, add a pending trusted publisher: project oud, owner falconinformatics,
+#      repository oud, workflow publish.yml, environment testpypi or pypi.
 #   2. In the GitHub repository settings, create the environments testpypi and pypi, and give pypi a
 #      required reviewer, so every real release has to be approved.
 on:
@@ -35,7 +35,7 @@ jobs:
       - name: A PyPI release must come from the tag that matches the package version
         if: inputs.target == 'pypi'
         run: |
-          expected="refs/tags/v$(sed -nE 's/^__version__ = "(.+)"/\1/p' src/squid/__init__.py | tr -d '\r')"
+          expected="refs/tags/v$(sed -nE 's/^__version__ = "(.+)"/\1/p' src/oud/__init__.py | tr -d '\r')"
           if [ "$GITHUB_REF" != "$expected" ]; then
             echo "::error::Run this from $expected (current ref: $GITHUB_REF)"; exit 1
           fi

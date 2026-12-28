@@ -47,7 +47,7 @@ def use_own_taskbar_icon() -> None:
     if sys.platform == "win32":
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("FalconInformatics.Squid")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("FalconInformatics.Oud")
         except (AttributeError, OSError):
             pass
 

@@ -161,8 +161,8 @@ def _clean_tables(source) -> tuple:
                 empty = src.map(    # in clean data the country NA is Namibia
                     is_blank if f.kind == "country" else is_placeholder)
                 df[f.name] = src.astype(object).mask(empty, None)
-        if "_squid_row" not in df.columns:
-            df["_squid_row"] = range(2, len(df) + 2)
+        if "_oud_row" not in df.columns:
+            df["_oud_row"] = range(2, len(df) + 2)
         out[entity if entity not in out else table_key(entity, name, out)] = (entity, df, manifest)
     for name, manifest in source.left_out.items():
         held[name] = (manifest.get("entity"), _failed_in_stage1(manifest))
@@ -195,7 +195,7 @@ def _check_currency(cp: CheckpointResult, df: pd.DataFrame, target: ERPTarget, t
     if "blank" in uses and not company:
         cp.add("Company currency set", False,
                f"{uses['blank'].name} must be blank for records in the company's own currency; "
-               "set the company currency so Squid can do this", "warning")
+               "set the company currency so OUD can do this", "warning")
     if "amount" in uses and "credit_limit" in df.columns:
         rows = [c for c, v in zip(df["currency"], df["credit_limit"])
                 if isinstance(v, (int, float)) and not is_blank(v) and v and not is_blank(c)]

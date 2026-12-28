@@ -25,7 +25,7 @@ KINDS = (
     "phone",
     "country",       # ISO 3166-1 alpha-2
     "currency",      # ISO 4217
-    "uom",           # Squid canonical unit of measure
+    "uom",           # OUD canonical unit of measure
     "number",
     "bool",
     "account_type",  # Asset / Liability / Equity / Revenue / Expense

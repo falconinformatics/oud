@@ -2,12 +2,12 @@
 import pandas as pd
 import pytest
 
-import squid
-from squid import reference as ref
-from squid import standardize as s
-from squid.cli import main
-from squid.duplicates import find_duplicates
-from squid.schemas import get_schema
+import oud
+from oud import reference as ref
+from oud import standardize as s
+from oud.cli import main
+from oud.duplicates import find_duplicates
+from oud.schemas import get_schema
 
 CUSTOMER = {"customer_id": "C1", "name": "Acme Foods", "country": "PK", "currency": "PKR", "customer_group": "RETAIL"}
 ITEM = {"item_id": "100", "description": "Chair", "uom": "EA", "item_type": "Stock", "category": "FURN"}
@@ -15,7 +15,7 @@ ACCOUNT = ("account_code", "account_name", "account_type", "parent_account", "op
 
 
 def clean(sheet, *rows):
-    return squid.clean({sheet: pd.DataFrame(list(rows))})
+    return oud.clean({sheet: pd.DataFrame(list(rows))})
 
 
 def chart(*rows):
@@ -27,7 +27,7 @@ def check(cp, name):
 
 
 def output(res, target, entity, **options):
-    conv = squid.convert(res, target, **options)
+    conv = oud.convert(res, target, **options)
     assert conv.passed, conv.summary()
     return conv[entity].output
 
@@ -36,7 +36,7 @@ def output(res, target, entity, **options):
 def test_active_and_blocked_customers_load_in_business_central():
     res = clean("Customers", {**CUSTOMER, "active": "Y"}, {**CUSTOMER, "customer_id": "C2", "name": "Zed", "active": "N"})
     assert output(res, "bc", "customer")["Blocked"].tolist() == ["", "All"]
-    assert squid.finalize(squid.convert(res, "bc")).migrated
+    assert oud.finalize(oud.convert(res, "bc")).migrated
 
 
 def test_blocked_column_is_read_the_right_way_round():
@@ -51,20 +51,20 @@ def test_blocked_column_is_read_the_right_way_round():
 def test_own_currency_is_blank_in_business_central():
     res = clean("Customers", CUSTOMER, {**CUSTOMER, "customer_id": "C2", "name": "Zed", "currency": "USD"})
     assert output(res, "bc", "customer", company_currency="pkr")["Currency Code"].tolist() == ["", "USD"]
-    assert check(squid.convert(res, "bc")["customer"].checkpoint2, "Company currency set").status == "WARN"
+    assert check(oud.convert(res, "bc")["customer"].checkpoint2, "Company currency set").status == "WARN"
     assert output(res, "d365fo", "customer", company_currency="PKR")["SALESCURRENCYCODE"].tolist() == ["PKR", "USD"]
     with pytest.raises(ValueError, match="XXL"):
-        squid.convert(res, "bc", company_currency="XXL")
+        oud.convert(res, "bc", company_currency="XXL")
 
 
 @pytest.mark.parametrize("target", ["bc", "d365fo", "odoo"])
 def test_foreign_credit_limits_are_reported(target):
     res = clean("Customers", {**CUSTOMER, "credit_limit": "500"},
                 {**CUSTOMER, "customer_id": "C2", "name": "Zed", "currency": "USD", "credit_limit": "900"})
-    cp = squid.convert(res, target, company_currency="PKR")["customer"].checkpoint2
+    cp = oud.convert(res, target, company_currency="PKR")["customer"].checkpoint2
     assert "1 belong to records in USD" in check(cp, "Credit limits in company currency").detail
     home = clean("Customers", {**CUSTOMER, "credit_limit": "500"})
-    assert check(squid.convert(home, target, company_currency="PKR")["customer"].checkpoint2, "Credit limits") is None
+    assert check(oud.convert(home, target, company_currency="PKR")["customer"].checkpoint2, "Credit limits") is None
 
 
 @pytest.mark.parametrize("symbol", ["$", "¥", "Dollar", "Rs"])
@@ -90,7 +90,7 @@ def test_namibia_survives_and_na_is_questioned(tmp_path):
     res = clean("Customers", {**CUSTOMER, "country": "Namibia"}, {**CUSTOMER, "customer_id": "C2", "name": "Zed", "country": "NA"})
     t = res["customer"]
     assert t.clean["country"].tolist() == ["NA"]
-    assert "may mean Namibia" in t.rejected["_squid_reasons"][0]
+    assert "may mean Namibia" in t.rejected["_oud_reasons"][0]
     res.save(tmp_path / "c.xlsx")
     assert output(tmp_path / "c.xlsx", "d365fo", "customer")["ADDRESSCOUNTRYREGIONID"].tolist() == ["NAM"]
 
@@ -101,15 +101,15 @@ def test_weights_are_converted_to_kilograms():
             enumerate((("Bolt", "500", "gm"), ("Chair", "2", "KG"), ("Beam", "1.5", "tonne"), ("Dumbbell", "10", "lbs")))]
     res = clean("Items", *rows)
     assert output(res, "odoo", "item")["weight"].tolist() == pytest.approx([0.5, 2, 1500, 4.5359237])
-    assert squid.finalize(squid.convert(res, "odoo")).migrated
+    assert oud.finalize(oud.convert(res, "odoo")).migrated
 
 
 def test_unknown_weight_units_are_not_ignored(tmp_path):
     t = clean("Items", {**ITEM, "weight": "2", "weight_uom": "BOX"}, {**ITEM, "item_id": "2", "description": "Desk", "weight": "3"})["item"]
-    assert "BOX is not a unit of weight" in t.rejected["_squid_reasons"][0]
+    assert "BOX is not a unit of weight" in t.rejected["_oud_reasons"][0]
     assert check(t.checkpoint1, "Weight units known").status == "WARN"
     pd.DataFrame([{**ITEM, "item_type": "Inventory", "weight": 500, "weight_uom": "G"}]).to_csv(tmp_path / "item.csv", index=False)
-    assert not squid.convert(tmp_path / "item.csv", "bc").passed
+    assert not oud.convert(tmp_path / "item.csv", "bc").passed
 
 
 # ---------------------------------------------------------------- chart of accounts
@@ -128,12 +128,12 @@ def test_heading_with_a_balance_is_blocked(tmp_path):
     df = CHART["coa"].output_frame()
     df.loc[df["account_code"] == "1000", "opening_balance"] = 5.0
     df.to_csv(tmp_path / "coa.csv", index=False)
-    cp = squid.convert(tmp_path / "coa.csv", "bc")["coa"].checkpoint2
+    cp = oud.convert(tmp_path / "coa.csv", "bc")["coa"].checkpoint2
     assert not cp.passed and "1000" in check(cp, "Heading accounts have no balance").detail
 
 
 def test_odoo_reports_heading_accounts():
-    conv = squid.convert(CHART, "odoo")
+    conv = oud.convert(CHART, "odoo")
     assert "group_id" not in conv["coa"].output.columns
     assert "1000" in check(conv["coa"].checkpoint2, "Heading accounts").detail
 
@@ -142,7 +142,7 @@ def test_account_loops_are_held_back():
     t = chart(("1000", "Assets", "Asset", "1200", "0"), ("1100", "Bank", "Asset", "1000", "0"),
               ("1200", "Stock", "Asset", "1100", "0"), ("1300", "Till", "Asset", "1200", "0"))["coa"]
     assert t.clean["account_code"].tolist() == ["1300"]        # hangs off the loop but is not part of it
-    assert "1000 > 1200 > 1100 > 1000" in t.rejected["_squid_reasons"][0]
+    assert "1000 > 1200 > 1100 > 1000" in t.rejected["_oud_reasons"][0]
     assert "1300" in check(t.checkpoint1, "Parent accounts available").detail
 
 
@@ -179,8 +179,8 @@ def test_goods_named_after_a_service_stay_goods():
 def test_value_map_can_fix_countries_units_and_defaults():
     maps = {"customer": {"ADDRESSCOUNTRYREGIONID": {"PK": "PK-1"}, "PARTYTYPE": {"*": "Person"}},
             "item": {"INVENTORYUNITSYMBOL": {"ea": "nos"}, "ITEMMODELGROUPID": {"*": "WAVG"}}}
-    res = squid.clean({"Customers": pd.DataFrame([CUSTOMER]), "Items": pd.DataFrame([ITEM])})
-    conv = squid.convert(res, "d365fo", value_maps=maps)
+    res = oud.clean({"Customers": pd.DataFrame([CUSTOMER]), "Items": pd.DataFrame([ITEM])})
+    conv = oud.convert(res, "d365fo", value_maps=maps)
     c, i = conv["customer"].output.iloc[0], conv["item"].output.iloc[0]
     assert conv.passed and (c["ADDRESSCOUNTRYREGIONID"], c["PARTYTYPE"]) == ("PK-1", "Person")
     assert (i["INVENTORYUNITSYMBOL"], i["PURCHASEUNITSYMBOL"], i["ITEMMODELGROUPID"]) == ("nos", "ea", "WAVG")
@@ -188,11 +188,11 @@ def test_value_map_can_fix_countries_units_and_defaults():
 
 def test_business_central_posting_groups():
     res = clean("Items", ITEM, {**ITEM, "item_id": "2", "description": "Repair", "item_type": "Service"})
-    warned = check(squid.convert(res, "bc")["item"].checkpoint2, "Setup codes supplied")
+    warned = check(oud.convert(res, "bc")["item"].checkpoint2, "Setup codes supplied")
     assert warned.status == "WARN" and "Inventory Posting Group (1)" in warned.detail
     maps = {"item": {"Gen. Prod. Posting Group": {"FURN": "RETAIL"}, "VAT Prod. Posting Group": {"*": "STD"},
                      "Inventory Posting Group": {"*": "RESALE"}}}
-    conv = squid.convert(res, "bc", value_maps=maps)
+    conv = oud.convert(res, "bc", value_maps=maps)
     out = conv["item"].output
     assert out["Gen. Prod. Posting Group"].tolist() == ["RETAIL", "RETAIL"]
     assert out["Inventory Posting Group"][0] == "RESALE" and s.is_blank(out["Inventory Posting Group"][1])
@@ -203,13 +203,13 @@ def test_business_central_posting_groups():
     ("email", "accounts.payable.department." + "x" * 60 + "@example.com", "bc"),
     ("tax_id", "PK-12345678901234567890", "bc"), ("state", "Khyber Pakhtunkhwa", "d365fo")])
 def test_codes_and_emails_are_never_cut(field, value, target):
-    conv = squid.convert(clean("Customers", {**CUSTOMER, field: value}), target)
+    conv = oud.convert(clean("Customers", {**CUSTOMER, field: value}), target)
     assert not conv.passed and "longer than" in check(conv["customer"].checkpoint2, "Field lengths").detail
 
 
 # ---------------------------------------------------------------- duplicates
 def pairs(entity, rows):
-    df = pd.DataFrame(rows).assign(_squid_row=range(2, len(rows) + 2))
+    df = pd.DataFrame(rows).assign(_oud_row=range(2, len(rows) + 2))
     return len(find_duplicates(df, get_schema(entity)))
 
 

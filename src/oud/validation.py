@@ -10,19 +10,19 @@ from . import reference as ref
 from .schemas import EntitySchema
 from .standardize import NAMIBIA_OR_BLANK, is_blank
 
-ISSUE_COLUMNS = ["_squid_row", "key", "field", "severity", "rule", "message", "value"]
+ISSUE_COLUMNS = ["_oud_row", "key", "field", "severity", "rule", "message", "value"]
 EMAIL_RE = re.compile(r"^[a-z0-9._%+\-']+@[a-z0-9.\-]+\.[a-z]{2,}$")
 ID_RE = re.compile(r"^[A-Z0-9][A-Z0-9\-_./]*$")
 NON_NEGATIVE = {"credit_limit", "cost", "price", "weight"}
 
 
 def _issue(row, key, field, severity, rule, message, value=None) -> dict:
-    return {"_squid_row": row, "key": key, "field": field, "severity": severity,
+    return {"_oud_row": row, "key": key, "field": field, "severity": severity,
             "rule": rule, "message": message, "value": value}
 
 
 def validate(df: pd.DataFrame, schema: EntitySchema) -> pd.DataFrame:
-    """Check every record against Squid's generic master data rules.
+    """Check every record against OUD's generic master data rules.
 
     Severity ``error`` means the record cannot be loaded (it is held back from
     the clean dataset); ``warning`` means it can be loaded but needs review.
@@ -35,7 +35,7 @@ def validate(df: pd.DataFrame, schema: EntitySchema) -> pd.DataFrame:
         if f.name not in df.columns:
             continue
         sev_bad = "error" if f.mandatory else "warning"
-        for row, k, v in zip(df["_squid_row"], keys, df[f.name]):
+        for row, k, v in zip(df["_oud_row"], keys, df[f.name]):
             if is_blank(v):
                 if f.mandatory:
                     issues.append(_issue(row, k, f.name, "error", "mandatory",
@@ -83,19 +83,19 @@ def validate(df: pd.DataFrame, schema: EntitySchema) -> pd.DataFrame:
 
     if key in df.columns:
         dup = df[key].notna() & df[key].duplicated(keep=False)
-        for row, k in zip(df.loc[dup, "_squid_row"], df.loc[dup, key]):
+        for row, k in zip(df.loc[dup, "_oud_row"], df.loc[dup, key]):
             issues.append(_issue(row, k, key, "error", "unique_key",
                                  "code is shared by records that are not the same; give each its own code", k))
 
     if "posting_type" in df.columns:
-        for row, k, v in zip(df["_squid_row"], keys, df["posting_type"]):
+        for row, k, v in zip(df["_oud_row"], keys, df["posting_type"]):
             if not is_blank(v) and v not in ref.POSTING_TYPES.values():
                 issues.append(_issue(row, k, "posting_type", "error", "posting_type",
                                      f"must be one of {', '.join(ref.POSTING_TYPES.values())}", v))
 
     if schema.name == "coa" and "parent_account" in df.columns and key in df.columns:
         codes = set(df[key].dropna())
-        for row, k, p in zip(df["_squid_row"], df[key], df["parent_account"]):
+        for row, k, p in zip(df["_oud_row"], df[key], df["parent_account"]):
             if not is_blank(p) and p not in codes:
                 issues.append(_issue(row, k, "parent_account", "warning", "parent_exists",
                                      "parent account not found in chart", p))
@@ -103,7 +103,7 @@ def validate(df: pd.DataFrame, schema: EntitySchema) -> pd.DataFrame:
                 issues.append(_issue(row, k, "parent_account", "error", "parent_self",
                                      "account is its own parent", p))
         parents = {k: p for k, p in zip(df[key], df["parent_account"]) if not is_blank(k) and not is_blank(p)}
-        for row, k in zip(df["_squid_row"], df[key]):
+        for row, k in zip(df["_oud_row"], df[key]):
             seen, cur = [], parents.get(k)
             while cur in parents and cur not in seen and cur != k:
                 seen.append(cur)
@@ -113,13 +113,13 @@ def validate(df: pd.DataFrame, schema: EntitySchema) -> pd.DataFrame:
                                      f"parent accounts form a loop: {' > '.join([k, *seen, k])}", parents[k]))
 
     if {"weight", "weight_uom"} <= set(df.columns):
-        for row, k, w, u in zip(df["_squid_row"], keys, df["weight"], df["weight_uom"]):
+        for row, k, w, u in zip(df["_oud_row"], keys, df["weight"], df["weight_uom"]):
             if not is_blank(w) and not is_blank(u) and u not in ref.KG_PER_UNIT:
                 issues.append(_issue(row, k, "weight_uom", "error", "weight_unit",
                                      f"{u} is not a unit of weight", u))
 
     if schema.name == "item" and {"cost", "price"} <= set(df.columns):
-        for row, k, c, p in zip(df["_squid_row"], df[key], df["cost"], df["price"]):
+        for row, k, c, p in zip(df["_oud_row"], df[key], df["cost"], df["price"]):
             if isinstance(c, float) and isinstance(p, float) and p > 0 and c > p:
                 issues.append(_issue(row, k, "price", "warning", "margin", "cost is higher than price", p))
 
@@ -140,13 +140,13 @@ def completeness(df: pd.DataFrame, schema: EntitySchema) -> Dict[str, object]:
     for _, r in df.iterrows():
         miss_m = [f for f in schema.mandatory if f not in df.columns or is_blank(r.get(f))]
         miss_e = [f for f in schema.expected if f not in df.columns or is_blank(r.get(f))]
-        per_record.append({"_squid_row": r["_squid_row"], "missing_mandatory": miss_m, "missing_expected": miss_e})
+        per_record.append({"_oud_row": r["_oud_row"], "missing_mandatory": miss_m, "missing_expected": miss_e})
     return {
         "field_fill_rate": rates,
         "missing_columns": missing_cols,
         "mandatory_rate": _avg([rates[f] for f in schema.mandatory]),
         "expected_rate": _avg([rates[f] for f in schema.expected]),
-        "records": pd.DataFrame(per_record, columns=["_squid_row", "missing_mandatory", "missing_expected"]),
+        "records": pd.DataFrame(per_record, columns=["_oud_row", "missing_mandatory", "missing_expected"]),
     }
 
 

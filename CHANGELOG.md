@@ -1,10 +1,16 @@
 # Changelog
 
-All notable changes to SQUID. The library, the command line and the desktop app share one version.
+All notable changes to OUD. The library, the command line and the desktop app share one version.
 
 ## 0.1.5 - not released yet
 
-First release on PyPI, as `squid-mdq`. It needs Python 3.10 or newer.
+First release on PyPI, as `oud`. It needs Python 3.10 or newer.
+
+### Renamed from SQUID to OUD
+
+* Use `import oud`, and the commands `oud` and `oud-app`. The old names are gone.
+* Clean files saved by SQUID still load.
+* Odoo external IDs now start with `oud_` instead of `squid_`, and the partner currency column is `x_oud_currency`. If you already imported SQUID files into Odoo, importing OUD files would create those records a second time, so replace `squid_` with `oud_` in the existing external IDs first.
 
 ### Stage 1: Clean
 
@@ -22,4 +28,4 @@ First release on PyPI, as `squid-mdq`. It needs Python 3.10 or newer.
 
 ### Desktop app
 
-* Started with `squid-app`: both stages, with your data and the ERP version side by side. Everything runs on your own computer.
+* Started with `oud-app`: both stages, with your data and the ERP version side by side. Everything runs on your own computer.

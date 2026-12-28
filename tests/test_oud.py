@@ -5,11 +5,11 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-import squid
-from squid.classification import coa_parent
-from squid.duplicates import find_duplicates, name_key
-from squid.schemas import detect_entity, get_schema
-from squid import standardize as s
+import oud
+from oud.classification import coa_parent
+from oud.duplicates import find_duplicates, name_key
+from oud.schemas import detect_entity, get_schema
+from oud import standardize as s
 
 SAMPLES = Path(__file__).resolve().parents[1] / "samples"
 XLSX = SAMPLES / "legacy_master_data.xlsx"
@@ -24,7 +24,7 @@ def samples():
 
 @pytest.fixture(scope="module")
 def cleaned():
-    return squid.clean(XLSX, home_country="PK")
+    return oud.clean(XLSX, home_country="PK")
 
 
 # ---------------------------------------------------------------- standardisation
@@ -71,7 +71,7 @@ def test_detect_entity_from_foreign_headers():
 
 
 def test_fuzzy_and_attribute_duplicates():
-    df = pd.DataFrame({"_squid_row": [2, 3, 4], "customer_id": ["A", "B", "C"],
+    df = pd.DataFrame({"_oud_row": [2, 3, 4], "customer_id": ["A", "B", "C"],
                        "name": ["Globex Corp", "Glob ex Corporation", "Hooli"],
                        "tax_id": [None, None, None], "email": ["x@a.com", None, "x@a.com"]})
     d = find_duplicates(df, get_schema("customer"))
@@ -97,7 +97,7 @@ def test_stage1_reconciles_and_holds_back(cleaned):
     assert cust.score_after["overall"] > cust.score_before["overall"]
     # merged survivor kept the most complete record
     acme = cust.clean.set_index("customer_id").loc["C001"]
-    assert acme["credit_limit"] == 500000.0 and acme["_squid_merged_from"]
+    assert acme["credit_limit"] == 500000.0 and acme["_oud_merged_from"]
 
 
 def test_classification_fills_blanks_only(cleaned):
@@ -111,36 +111,36 @@ def test_classification_fills_blanks_only(cleaned):
 
 
 def test_missing_required_columns_fail_checkpoint1():
-    res = squid.clean(pd.DataFrame({"customer_name": ["A"], "city": ["X"], "customer_no": ["1"]}))
+    res = oud.clean(pd.DataFrame({"customer_name": ["A"], "city": ["X"], "customer_no": ["1"]}))
     t = res["customer"]
     assert not res.passed and not t.passed
     assert any("country" in c.detail for c in t.checkpoint1.failures)
-    with pytest.raises(squid.CheckpointError):
-        squid.convert(res, "odoo")
+    with pytest.raises(oud.CheckpointError):
+        oud.convert(res, "odoo")
 
 
 # ---------------------------------------------------------------- Stage 2
 @pytest.mark.parametrize("target", ["bc", "odoo"])
 def test_full_pipeline_passes(cleaned, target):
-    conv = squid.finalize(squid.convert(cleaned, target))
+    conv = oud.finalize(oud.convert(cleaned, target))
     assert conv.passed and conv.migrated and conv.fingerprint
     for t in conv.tables.values():
         assert len(t.output) == len(t.source)
 
 
 def test_checkpoint2_blocks_until_value_map(cleaned):
-    conv = squid.convert(cleaned, "infor")
+    conv = oud.convert(cleaned, "infor")
     assert not conv.passed
-    squid.finalize(conv)
+    oud.finalize(conv)
     assert "customer" in conv.held_back and not conv.migrated and conv["customer"].checkpoint3 is None
-    maps = squid.load_value_maps(SAMPLES / "infor_value_map.csv")
-    conv = squid.finalize(squid.convert(cleaned, "infor", value_maps=maps))
+    maps = oud.load_value_maps(SAMPLES / "infor_value_map.csv")
+    conv = oud.finalize(oud.convert(cleaned, "infor", value_maps=maps))
     assert conv.migrated
     assert set(conv["customer"].output["TEPY"]) <= {"030", "045", "060"}
 
 
 def test_totals_reconcile_including_split_columns(cleaned):
-    conv = squid.finalize(squid.convert(cleaned, "odoo"))
+    conv = oud.finalize(oud.convert(cleaned, "odoo"))
     out = conv["coa"].output
     src_total = sum(v for v in conv["coa"].source["opening_balance"] if isinstance(v, float))
     assert abs((out["opening_debit"].fillna(0) - out["opening_credit"].fillna(0)).sum() - src_total) < 0.01
@@ -148,8 +148,8 @@ def test_totals_reconcile_including_split_columns(cleaned):
 
 
 def test_d365_converts_country_to_iso3(cleaned):
-    maps = squid.load_value_maps(SAMPLES / "d365_value_map.csv")
-    conv = squid.convert(cleaned, "d365fo", value_maps=maps)
+    maps = oud.load_value_maps(SAMPLES / "d365_value_map.csv")
+    conv = oud.convert(cleaned, "d365fo", value_maps=maps)
     assert conv.passed
     assert set(conv["customer"].output["ADDRESSCOUNTRYREGIONID"]) <= {"PAK", "USA", "ARE", "DEU"}
 
@@ -158,14 +158,14 @@ def test_d365_converts_country_to_iso3(cleaned):
 def test_stage1_file_roundtrip(cleaned, tmp_path, fmt):
     files = cleaned.save(tmp_path / "clean", fmt)
     src = files[0] if fmt != "csv" else tmp_path / "clean" / "customer.csv"
-    conv = squid.finalize(squid.convert(src, "bc"))
+    conv = oud.finalize(oud.convert(src, "bc"))
     assert conv.migrated
     if fmt != "csv":   # the manifest travels with the file, so CP3 reconciles to the raw source
         assert "source 12" in conv["customer"].checkpoint3.checks[0].detail
 
 
 def test_export_writes_everything(cleaned, tmp_path):
-    conv = squid.finalize(squid.convert(cleaned, "odoo"))
+    conv = oud.finalize(oud.convert(cleaned, "odoo"))
     res = conv.export(tmp_path, archive="zip")
     assert res["pdf_report"].read_bytes()[:4] == b"%PDF"
     assert res["erp_excel"].exists() and len(res["csv"]) == 5
@@ -178,12 +178,12 @@ def test_database_input(tmp_path):
     with sqlite3.connect(str(db)) as con:
         pd.DataFrame({"cust_no": ["1", "2"], "customer_name": ["A Co", "B Co"], "country": ["PK", "US"],
                       "currency": ["PKR", "USD"]}).to_sql("customers", con, index=False)
-    res = squid.clean(db)
+    res = oud.clean(db)
     assert res.passed and res["customer"].manifest["clean_rows"] == 2
 
 
 def test_cli_run(tmp_path):
-    from squid.cli import main
+    from oud.cli import main
     code = main(["run", str(XLSX), "-t", "bc", "-o", str(tmp_path), "--archive", "zip"])
     assert code == 0
     assert list(tmp_path.glob("*.zip")) and list(tmp_path.glob("validation_report_*.pdf"))

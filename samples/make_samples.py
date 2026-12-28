@@ -1,4 +1,4 @@
-"""Generate messy legacy master data for trying Squid.
+"""Generate messy legacy master data for trying OUD.
 
 Each sheet imitates a different source system's column names, so the
 alias mapping is exercised: Oracle-style customers, SAP-style vendors,

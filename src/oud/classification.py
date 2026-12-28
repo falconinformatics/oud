@@ -12,7 +12,7 @@ from .standardize import is_blank
 
 
 def _log(row, field, before, after, why) -> dict:
-    return {"_squid_row": row, "field": field, "before": before, "after": after, "step": f"classify: {why}"}
+    return {"_oud_row": row, "field": field, "before": before, "after": after, "step": f"classify: {why}"}
 
 
 def classify(df: pd.DataFrame, schema: EntitySchema, home_country: Optional[str] = None,
@@ -53,12 +53,12 @@ def _classify_items(df, schema, rules, log):
             for cat, rx in compiled.items():
                 if rx.search(text) and (cat != "SERVICE" or service):
                     df.at[idx, "category"] = cat
-                    log.append(_log(r["_squid_row"], "category", None, cat, "keyword rule"))
+                    log.append(_log(r["_oud_row"], "category", None, cat, "keyword rule"))
                     break
         if is_blank(r[type_field]):
             new = "Service" if service else "Inventory"
             df.at[idx, type_field] = new
-            log.append(_log(r["_squid_row"], type_field, None, new, "unit/category rule"))
+            log.append(_log(r["_oud_row"], type_field, None, new, "unit/category rule"))
 
 
 def coa_parent(code: str, codes: set) -> Optional[str]:
@@ -87,12 +87,12 @@ def _classify_coa(df, digit_rules, log):
         if is_blank(r["account_type"]) and code[:1] in digit_rules:
             new = digit_rules[code[:1]]
             df.at[idx, "account_type"] = new
-            log.append(_log(r["_squid_row"], "account_type", None, new, "account code range"))
+            log.append(_log(r["_oud_row"], "account_type", None, new, "account code range"))
         if is_blank(r["parent_account"]):
             parent = coa_parent(code, codes)
             if parent:
                 df.at[idx, "parent_account"] = parent
-                log.append(_log(r["_squid_row"], "parent_account", None, parent, "code hierarchy"))
+                log.append(_log(r["_oud_row"], "parent_account", None, parent, "code hierarchy"))
     # derived hierarchy attributes
     parents = dict(zip(df["account_code"], df["parent_account"]))
     levels = []
@@ -129,4 +129,4 @@ def _classify_party(df, schema, home_country, log):
         else:
             new, why = "GENERAL", "default group"
         df.at[idx, col] = new
-        log.append(_log(r["_squid_row"], col, None, new, why))
+        log.append(_log(r["_oud_row"], col, None, new, why))

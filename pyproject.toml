@@ -3,13 +3,20 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "squid-mdq"
+name = "oud"
 dynamic = ["version"]
-description = "SQUID - Standard Quality & Unified Information Data: pre-ERP master data cleansing and migration"
+description = "OUD - Enterprise Master Data Quality Toolkit: pre-ERP master data cleansing and migration"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
-authors = [{ name = "Falcon Informatics" }]
+authors = [
+    { name = "Zabiullah Khan" },
+    { name = "Syeda Zoya" },
+    { name = "Juveria Talha" },
+    { name = "Insiya Maryam" },
+    { name = "RajuKumar Allam" },
+    { name = "Sasi Kumar A" },
+]
 maintainers = [{ name = "Falcon Informatics", email = "info@falconinformatics.com" }]
 keywords = ["erp", "master data", "data quality", "data cleansing", "migration", "dynamics 365", "business central", "infor m3", "odoo"]
 classifiers = [
@@ -35,28 +42,28 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://falconinformatics.com"
-Repository = "https://github.com/falconinformatics/squid"
-Documentation = "https://github.com/falconinformatics/squid#readme"
-Changelog = "https://github.com/falconinformatics/squid/blob/main/CHANGELOG.md"
-Issues = "https://github.com/falconinformatics/squid/issues"
+Repository = "https://github.com/falconinformatics/oud"
+Documentation = "https://github.com/falconinformatics/oud#readme"
+Changelog = "https://github.com/falconinformatics/oud/blob/main/CHANGELOG.md"
+Issues = "https://github.com/falconinformatics/oud/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "xlwt>=1.3"]
 
 [project.scripts]
-squid = "squid.cli:main"
+oud = "oud.cli:main"
 
 [project.gui-scripts]
-squid-app = "squid.app:main"
+oud-app = "oud.app:main"
 
 [tool.setuptools.dynamic]
-version = { attr = "squid.__version__" }
+version = { attr = "oud.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-squid = ["assets/*.png"]
+oud = ["assets/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

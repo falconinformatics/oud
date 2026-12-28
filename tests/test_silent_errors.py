@@ -2,19 +2,19 @@
 import pandas as pd
 import pytest
 
-import squid
-from squid import standardize as s
-from squid.reference import ACCOUNT_DETAILS
+import oud
+from oud import standardize as s
+from oud.reference import ACCOUNT_DETAILS
 
 
 def clean(sheet, **columns):
-    return squid.clean({sheet: pd.DataFrame(columns, dtype=object)})
+    return oud.clean({sheet: pd.DataFrame(columns, dtype=object)})
 
 
 def output(res, target, entity):
-    conv = squid.convert(res, target)
+    conv = oud.convert(res, target)
     assert conv.passed, conv.summary()
-    assert squid.finalize(conv).migrated
+    assert oud.finalize(conv).migrated
     return conv[entity].output
 
 
@@ -62,8 +62,8 @@ def test_business_central_account_types_are_kept():
     assert out["Account Type"].tolist() == ["Begin-Total", "Posting", "Posting", "Posting", "End-Total", "Total"]
     assert out["Account Category"].tolist() == ["Assets"] * 6
     assert out["Indentation"].tolist() == [0, 1, 1, 1, 1, 0]       # 2110 is posted to, so 2111 is not below it
-    assert "2199, 2500" in check(squid.convert(res, "bc")["coa"].checkpoint2, "Total accounts").detail
-    assert "3 heading" in check(squid.convert(res, "d365fo")["coa"].checkpoint2, "Heading accounts").detail
+    assert "2199, 2500" in check(oud.convert(res, "bc")["coa"].checkpoint2, "Total accounts").detail
+    assert "3 heading" in check(oud.convert(res, "d365fo")["coa"].checkpoint2, "Heading accounts").detail
 
 
 def test_account_types_survive_a_saved_clean_file(tmp_path):
@@ -105,7 +105,7 @@ def test_basic_account_types_and_value_maps_still_work(tmp_path):
     res = clean("Chart of accounts", Code=["1000", "2000"], **{"Account Name": ["Till", "Tax"]}, Type=["Receivable", "Sales Tax Payable"])
     assert output(res, "odoo", "coa")["account_type"].tolist() == ["asset_receivable", "liability_current"]
     for key in ("Asset", "asset_receivable"):
-        conv = squid.convert(res, "odoo", value_maps={"coa": {"account_type": {key: "asset_cash"}}})
+        conv = oud.convert(res, "odoo", value_maps={"coa": {"account_type": {key: "asset_cash"}}})
         assert conv["coa"].output["account_type"][0] == "asset_cash"
     df = res["coa"].output_frame()
     df.loc[0, "account_type"] = "Expense"       # corrected by hand in the clean file

@@ -1,14 +1,14 @@
-"""SQUID - Standard Quality & Unified Information Data.
+"""OUD - Enterprise Master Data Quality Toolkit.
 
 Pre-ERP master data cleansing and migration. Typical use::
 
-    import squid
+    import oud
 
-    cleaned = squid.clean("legacy_customers.xlsx", home_country="PK")   # Stage 1 + Checkpoint 1
+    cleaned = oud.clean("legacy_customers.xlsx", home_country="PK")     # Stage 1 + Checkpoint 1
     cleaned.save("out/clean.xlsx")
 
-    conv = squid.convert(cleaned, target="d365fo")                       # Stage 2 + Checkpoint 2
-    conv = squid.finalize(conv)                                          # Checkpoint 3
+    conv = oud.convert(cleaned, target="d365fo")                         # Stage 2 + Checkpoint 2
+    conv = oud.finalize(conv)                                            # Checkpoint 3
     conv.export("out/")                                                  # files, reports, archive
 """
 __version__ = "0.1.5"

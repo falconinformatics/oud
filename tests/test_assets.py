@@ -3,7 +3,7 @@ import struct
 
 import pytest
 
-from squid import theme
+from oud import theme
 
 
 @pytest.mark.parametrize("name, width", [(f"logo_{w}.png", w) for w in theme.LOGO_WIDTHS]

@@ -1,11 +1,11 @@
 """Command line interface.
 
-    squid assess  legacy.xlsx
-    squid clean   legacy.xlsx -o out/clean.xlsx [--home-country PK]
-    squid clean   customers.csv vendors.csv items.xlsx -o out/clean.xlsx
-    squid convert out/clean.xlsx --target d365fo -o out/ [--value-map map.csv]
-    squid run     legacy.xlsx --target odoo -o out/
-    squid targets
+    oud assess  legacy.xlsx
+    oud clean   legacy.xlsx -o out/clean.xlsx [--home-country PK]
+    oud clean   customers.csv vendors.csv items.xlsx -o out/clean.xlsx
+    oud convert out/clean.xlsx --target d365fo -o out/ [--value-map map.csv]
+    oud run     legacy.xlsx --target odoo -o out/
+    oud targets
 
 Exit codes: 0 done, 1 error, 2 or 3 every table failed a checkpoint, 4 done but some tables were held back.
 """
@@ -101,8 +101,8 @@ def cmd_run(a) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="squid", description="Pre-ERP master data cleansing and migration")
-    p.add_argument("--version", action="version", version=f"squid {__version__}")
+    p = argparse.ArgumentParser(prog="oud", description="Pre-ERP master data cleansing and migration")
+    p.add_argument("--version", action="version", version=f"oud {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def common(sp):
@@ -127,7 +127,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     targets = [c for c, _ in list_targets()]
     sp = sub.add_parser("convert", help="Stage 2: convert a clean dataset for an ERP (Checkpoints 2 and 3)")
-    sp.add_argument("input", nargs="+", help="clean dataset produced by 'squid clean' (several files if saved as CSV)")
+    sp.add_argument("input", nargs="+", help="clean dataset produced by 'oud clean' (several files if saved as CSV)")
     sp.add_argument("-t", "--target", required=True, help=f"one of {', '.join(targets)}")
     sp.add_argument("-o", "--output", required=True, help="output folder")
     sp.add_argument("--value-map", help="CSV/Excel cross-reference: entity,target_field,source_value,target_value")
@@ -148,7 +148,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(fn=lambda a: print("\n".join(f"{c:8} {l}" for c, l in list_targets())) or 0)
 
     sp = sub.add_parser("app", help="open the desktop app")
-    sp.set_defaults(fn=lambda a: __import__("squid.app", fromlist=["main"]).main() or 0)
+    sp.set_defaults(fn=lambda a: __import__("oud.app", fromlist=["main"]).main() or 0)
     return p
 
 

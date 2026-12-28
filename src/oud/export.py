@@ -115,7 +115,7 @@ def export_all(conv, folder: PathLike, clean=None, bundle: bool = True, archive:
     result = {"folder": folder, "erp_excel": erp_xlsx, "csv": csv_files, "pdf_report": pdf,
               "excel_report": rep_xlsx, "files": files, "archive": None}
     if bundle and archive != "none":
-        result["archive"] = make_archive(files, folder / f"squid_{tag}_{stamp}", archive)
+        result["archive"] = make_archive(files, folder / f"oud_{tag}_{stamp}", archive)
     return result
 
 

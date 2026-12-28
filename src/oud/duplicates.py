@@ -49,7 +49,7 @@ def _similarity(matcher: SequenceMatcher, threshold: float) -> float:
 def find_duplicates(df: pd.DataFrame, schema: EntitySchema, threshold: float = 0.88) -> pd.DataFrame:
     """Find duplicate pairs by key, by strong attribute and by fuzzy name match."""
     pairs: Dict[Tuple[int, int], dict] = {}
-    rows = df["_squid_row"].tolist()
+    rows = df["_oud_row"].tolist()
     key = schema.key
     keys = df[key].tolist() if key in df.columns else [None] * len(df)
     pos_key = dict(zip(rows, keys))
@@ -157,8 +157,8 @@ def merge_key_duplicates(df: pd.DataFrame, schema: EntitySchema,
         return df, []
     log: List[dict] = []
     df = df.copy()
-    if "_squid_merged_from" not in df.columns:
-        df["_squid_merged_from"] = None
+    if "_oud_merged_from" not in df.columns:
+        df["_oud_merged_from"] = None
     fields = [c for c in schema.field_names if c in df.columns]
     keep_rows = []
     for k, grp in df.groupby(key, sort=False, dropna=False):
@@ -172,8 +172,8 @@ def merge_key_duplicates(df: pd.DataFrame, schema: EntitySchema,
         conflict = next(filter(None, (merge_conflict(survivor, o, schema, threshold)
                                       for _, o in others.iterrows())), None)
         if conflict:
-            log.extend({"_squid_row": r, "field": key, "before": k, "after": k,
-                        "step": f"merge: not merged, {conflict}"} for r in grp["_squid_row"])
+            log.extend({"_oud_row": r, "field": key, "before": k, "after": k,
+                        "step": f"merge: not merged, {conflict}"} for r in grp["_oud_row"])
             keep_rows.extend(grp.index.tolist())
             continue
         for oidx, other in others.iterrows():
@@ -181,15 +181,15 @@ def merge_key_duplicates(df: pd.DataFrame, schema: EntitySchema,
                 sv, ov = survivor[f], other[f]
                 if is_blank(sv) and not is_blank(ov):
                     survivor[f] = ov
-                    log.append({"_squid_row": survivor["_squid_row"], "field": f, "before": None,
-                                "after": ov, "step": f"merge: filled from row {other['_squid_row']}"})
+                    log.append({"_oud_row": survivor["_oud_row"], "field": f, "before": None,
+                                "after": ov, "step": f"merge: filled from row {other['_oud_row']}"})
                 elif not is_blank(ov) and not is_blank(sv) and str(sv) != str(ov):
-                    log.append({"_squid_row": survivor["_squid_row"], "field": f, "before": ov,
-                                "after": sv, "step": f"merge: conflict, kept survivor over row {other['_squid_row']}"})
-            log.append({"_squid_row": other["_squid_row"], "field": key, "before": k, "after": None,
-                        "step": f"merge: merged into row {survivor['_squid_row']}"})
-        merged_from = [int(r) for r in grp["_squid_row"] if r != survivor["_squid_row"]]
-        survivor["_squid_merged_from"] = ",".join(str(r) for r in merged_from)
+                    log.append({"_oud_row": survivor["_oud_row"], "field": f, "before": ov,
+                                "after": sv, "step": f"merge: conflict, kept survivor over row {other['_oud_row']}"})
+            log.append({"_oud_row": other["_oud_row"], "field": key, "before": k, "after": None,
+                        "step": f"merge: merged into row {survivor['_oud_row']}"})
+        merged_from = [int(r) for r in grp["_oud_row"] if r != survivor["_oud_row"]]
+        survivor["_oud_merged_from"] = ",".join(str(r) for r in merged_from)
         df.loc[survivor_idx] = survivor
         keep_rows.append(survivor_idx)
     out = df.loc[sorted(keep_rows)].copy()

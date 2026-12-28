@@ -57,10 +57,10 @@ jobs:
           "$BIN/python" -m pip install dist/*.whl
           SAMPLE="$PWD/samples/legacy_master_data.xlsx"
           cd "$RUNNER_TEMP"
-          "$BIN/squid" --version
-          "$BIN/squid" run "$SAMPLE" -t odoo -o out --archive zip
+          "$BIN/oud" --version
+          "$BIN/oud" run "$SAMPLE" -t odoo -o out --archive zip
       - name: Open the desktop app
         if: runner.os == 'Windows'
         run: |
           cd "$RUNNER_TEMP"
-          clean/Scripts/python -c "from squid.app import SquidApp; a = SquidApp(); a.update(); print(a.title()); a.destroy()"
+          clean/Scripts/python -c "from oud.app import OudApp; a = OudApp(); a.update(); print(a.title()); a.destroy()"

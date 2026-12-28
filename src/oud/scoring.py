@@ -32,7 +32,7 @@ def profile(df: pd.DataFrame) -> pd.DataFrame:
     """Column profile: fill rate, distinct values, dominant pattern, lengths, top values."""
     rows = []
     for col in df.columns:
-        if col.startswith("_squid"):
+        if col.startswith("_oud"):
             continue
         s = df[col]
         filled = s[~s.map(is_blank)]
@@ -56,14 +56,14 @@ def profile(df: pd.DataFrame) -> pd.DataFrame:
 
 def record_scores(df: pd.DataFrame, schema: EntitySchema, issues: pd.DataFrame) -> pd.Series:
     """Score each record 0-100: mandatory completeness 40, expected completeness 20, validity 40."""
-    comp = completeness(df, schema)["records"].set_index("_squid_row")
+    comp = completeness(df, schema)["records"].set_index("_oud_row")
     errors, warns = {}, {}
-    for row, sev in zip(issues["_squid_row"], issues["severity"]):
+    for row, sev in zip(issues["_oud_row"], issues["severity"]):
         target = errors if sev == "error" else warns
         target[int(row)] = target.get(int(row), 0) + 1
     n_m, n_e = max(len(schema.mandatory), 1), max(len(schema.expected), 1)
     scores = {}
-    for row in df["_squid_row"]:
+    for row in df["_oud_row"]:
         row = int(row)
         mm = len(comp.at[row, "missing_mandatory"]) if row in comp.index else n_m
         me = len(comp.at[row, "missing_expected"]) if row in comp.index else n_e
@@ -87,8 +87,8 @@ def dataset_score(df: pd.DataFrame, schema: EntitySchema, issues: pd.DataFrame,
     comp = completeness(df, schema)
     rates = list(comp["field_fill_rate"].values())
     completeness_pct = 100 * sum(rates) / len(rates) if rates else 100.0
-    bad_rows = set(issues["_squid_row"]) if len(issues) else set()
-    validity_pct = 100 * (1 - len(bad_rows & set(df["_squid_row"])) / n)
+    bad_rows = set(issues["_oud_row"]) if len(issues) else set()
+    validity_pct = 100 * (1 - len(bad_rows & set(df["_oud_row"])) / n)
     uniqueness_pct = 100 * (1 - min(duplicate_rows, n) / n)
     cols = [c for c in schema.field_names if c in df.columns]
     filled_cells = int(sum((~df[c].map(is_blank)).sum() for c in cols)) or 1

@@ -27,7 +27,7 @@ def _ext_id(prefix: str, key: str):
         slug = re.sub(r"[^a-z0-9]+", "_", text).strip("_")
         if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", text):   # A/1 and A.1 would both read a_1
             slug = f"{slug}_{hashlib.sha256(text.encode('utf-8')).hexdigest()[:8]}".lstrip("_")
-        return f"squid_{prefix}_{slug}"
+        return f"oud_{prefix}_{slug}"
 
     def fn(df: pd.DataFrame) -> pd.Series:
         return df[key].map(one)
@@ -339,7 +339,7 @@ def _odoo_party(entity: str) -> TargetEntity:
         F("property_payment_term_id", "payment_terms", "code", max_length=64),
         F("credit_limit", "credit_limit", "number", company_currency="amount"),
         F("category_id", f"{entity}_group", "code", max_length=64, note="partner tag"),
-        F("x_squid_currency", "currency", "code", True, 3,
+        F("x_oud_currency", "currency", "code", True, 3,
           note="Odoo partners carry no currency; use to assign pricelists / payable accounts"),
         F("active", "status", "enum", values={True: True, False: False}),
     ], file_stem=f"res_partner_{entity}s", table=f"res.partner {entity}")   # a customer and a vendor may share a ref

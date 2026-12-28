@@ -132,7 +132,7 @@ AMOUNT_WORDS = ISO_CURRENCIES | {
     "HK", "C", "A", "S", "LCY", "ONLY",
 }
 
-# Squid canonical units of measure and the spellings found in legacy data.
+# OUD canonical units of measure and the spellings found in legacy data.
 UOM_CANONICAL = {
     "EA": "Each", "BOX": "Box", "PACK": "Pack", "DZ": "Dozen", "SET": "Set", "PAIR": "Pair",
     "ROLL": "Roll", "CTN": "Carton", "BAG": "Bag", "BTL": "Bottle", "CAN": "Can",

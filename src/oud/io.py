@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,9 +16,19 @@ EXCEL_EXT = {".xlsx", ".xlsm", ".xls"}
 CSV_EXT = {".csv", ".txt", ".tsv"}
 DB_EXT = {".db", ".sqlite", ".sqlite3"}
 
-# Sheets Squid writes next to the data itself; skipped when a clean file is loaded back.
-SQUID_META_SHEETS = {"rejected", "change log", "issues", "duplicates", "squid manifest", "summary"}
-MANIFEST_SHEET = "Squid manifest"
+# Sheets OUD writes next to the data itself; skipped when a clean file is loaded back.
+META_SHEETS = {"rejected", "change log", "issues", "duplicates", "oud manifest", "summary"}
+MANIFEST_SHEET = "OUD manifest"
+MANIFEST_FILE = "oud_manifest.json"
+
+
+def _current_name(name: str) -> str:
+    """Clean files saved before the rename from SQUID carry the old name; they must load the same way."""
+    return re.sub(r"^(_?)squid(?=[ _])", r"\1oud", str(name).strip().lower())
+
+
+def _current_columns(df: pd.DataFrame) -> pd.DataFrame:
+    return df.rename(columns={c: _current_name(c) for c in df.columns if str(c).startswith("_squid_")})
 
 
 class SourceError(Exception):
@@ -95,16 +106,16 @@ def load(path: Union[PathLike, Sequence[PathLike]], sheets: Optional[Iterable[st
             book = pd.read_excel(path, sheet_name=None, dtype=str, keep_default_na=False,
                                  engine=excel_engine(path))
             for name, df in book.items():
-                if name.strip().lower() == MANIFEST_SHEET.lower():
+                if _current_name(name) == MANIFEST_SHEET.lower():
                     manifest = _manifest_from_frame(df)
                     continue
-                if name.strip().lower() in SQUID_META_SHEETS:
+                if name.strip().lower() in META_SHEETS:
                     continue
                 tables[name] = df
         elif ext in CSV_EXT:
             tables[path.stem] = _read_csv(path)
-            side = path.with_name("squid_manifest.json")
-            if side.exists():
+            side = next((s for s in (path.with_name(MANIFEST_FILE), path.with_name("squid_manifest.json")) if s.exists()), None)
+            if side:
                 manifest = json.loads(side.read_text(encoding="utf-8"))
         elif ext in DB_EXT:
             with sqlite3.connect(str(path)) as con:
@@ -113,9 +124,9 @@ def load(path: Union[PathLike, Sequence[PathLike]], sheets: Optional[Iterable[st
                 for name in names:
                     df = pd.read_sql_query(f'SELECT * FROM "{name}"', con).astype(object)
                     df = df.where(df.notna(), "").astype(str)
-                    if name == "squid_manifest":
+                    if _current_name(name) == "oud_manifest":
                         manifest = _manifest_from_frame(df)
-                    elif name.replace("_", " ").lower() not in SQUID_META_SHEETS:
+                    elif name.replace("_", " ").lower() not in META_SHEETS:
                         tables[name] = df
         else:
             raise SourceError(f"Unsupported file type {ext!r}. Use Excel, CSV or a SQLite database.")
@@ -127,7 +138,7 @@ def load(path: Union[PathLike, Sequence[PathLike]], sheets: Optional[Iterable[st
     if sheets is not None:
         wanted = set(sheets)
         tables = {k: v for k, v in tables.items() if k in wanted}
-    tables = {k: _drop_empty(v) for k, v in tables.items()}
+    tables = {k: _current_columns(_drop_empty(v)) for k, v in tables.items()}
     tables = {k: v for k, v in tables.items() if len(v.columns)}
     if not tables:
         raise SourceError(f"{path.name} contains no readable tables")
@@ -214,7 +225,7 @@ def write_tables(tables: Dict[str, pd.DataFrame], path: PathLike, fmt: Optional[
             _safe(df).to_csv(p, index=False, encoding="utf-8-sig")
             written.append(p)
         if manifest:
-            p = folder / "squid_manifest.json"
+            p = folder / MANIFEST_FILE
             p.write_text(json.dumps(manifest, indent=2, default=str), encoding="utf-8")
             written.append(p)
     elif fmt in ("db", "sqlite", "sqlite3"):
@@ -225,7 +236,7 @@ def write_tables(tables: Dict[str, pd.DataFrame], path: PathLike, fmt: Optional[
             for name, df in tables.items():
                 _safe(df).astype(object).where(df.notna(), None).to_sql(_slug(name), con, index=False)
             if manifest:
-                manifest_frame(manifest).to_sql("squid_manifest", con, index=False)
+                manifest_frame(manifest).to_sql("oud_manifest", con, index=False)
         written.append(path)
     else:
         raise ValueError(f"Unknown output format {fmt!r}; use xlsx, csv or db")
@@ -241,7 +252,6 @@ def _safe(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _slug(name: str) -> str:
-    import re
     return re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_").lower() or "table"
 
 
